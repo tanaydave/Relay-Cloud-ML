@@ -152,91 +152,6 @@ def main():
                 "healthy_time": time.time()
             }
 
-    try:
-        while True:
-            t_start = time.time()
-            update_job_states(registry_dir)
-
-            # Discover healthy endpoints from router or registry
-            healthy_endpoints = []
-            registered_job_ids = []
-            if os.path.isdir(registry_dir):
-                for f in glob.glob(os.path.join(registry_dir, "*")):
-                    jid = os.path.basename(f)
-                    try:
-                        with open(f, "r") as fp:
-                            ep = fp.read().strip()
-                            if ep:
-                                # Quick health check
-                                r = requests.get(f"http://{ep}/health", timeout=1.5)
-                                if r.status_code == 200:
-                                    healthy_endpoints.append(ep)
-                                    registered_job_ids.append(jid)
-                                    if jid in managed_jobs and managed_jobs[jid]["healthy_time"] is None:
-                                        managed_jobs[jid]["healthy_time"] = time.time()
-                                        log_event("JOB_FIRST_HEALTHY", jid)
-                    except Exception:
-                        pass
-
-            num_ready = len(healthy_endpoints)
-            metrics = scrape_metrics(healthy_endpoints)
-            now = time.time()
-
-            # Calculate CPU percent rate
-            dt = max(now - last_scrape_time, 1e-3)
-            cpu_delta = max(metrics["cpu_seconds"] - last_cpu_seconds, 0.0)
-            # percentage across available replicas
-            cpu_percent = (cpu_delta / (dt * max(num_ready, 1))) * 100.0 if num_ready > 0 else 0.0
-
-            last_cpu_seconds = metrics["cpu_seconds"]
-            last_scrape_time = now
-
-            timeseries_records.append({
-                "time": round(now, 2),
-                "replicas_ready": num_ready,
-                "waiting": metrics["waiting"],
-                "running": metrics["running"],
-                "cpu": round(cpu_percent, 2),
-                "gpu_nodes": num_ready,
-                "p95_ttft": 0.0  # populated by post-processing or Locust event
-            })
-
-            # Autoscaling Logic (Same math as Kubernetes HPA / KEDA)
-            desired_replicas = max(num_ready, 1)
-
-            if args.strategy == "b":
-                # KEDA queue based: sum(waiting) / ready_replicas > queue_threshold
-                if num_ready > 0:
-                    avg_waiting = metrics["waiting"] / num_ready
-                    if avg_waiting > queue_threshold:
-                        desired_replicas = min(num_ready + 1, max_replicas)
-                    elif avg_waiting == 0 and num_ready > min_replicas:
-                        desired_replicas = max(num_ready - 1, min_replicas)
-
-            elif args.strategy == "a":
-                # HPA CPU based: ceil(current * (cpu_percent / cpu_target))
-                if num_ready > 0 and cpu_percent > 0:
-                    desired_replicas = math.ceil(num_ready * (cpu_percent / cpu_target))
-                    desired_replicas = max(min_replicas, min(desired_replicas, max_replicas))
-
-            # Execute scale decisions
-            current_total = len(managed_jobs)
-            if desired_replicas > current_total and current_total < max_replicas:
-                print(f"[Autoscaler] Scaling UP: {current_total} -> {desired_replicas}")
-                submit_replica()
-            elif desired_replicas < num_ready and (now - last_scale_down_time) > scale_down_window:
-                # Enforce scale down stabilization window
-                if registered_job_ids and len(registered_job_ids) > min_replicas:
-                    # Cancel newest replica
-                    newest_jid = sorted(registered_job_ids)[-1]
-                    print(f"[Autoscaler] Scaling DOWN: removing newest replica {newest_jid}")
-                    cancel_replica(newest_jid)
-                    last_scale_down_time = now
-
-            # Sleep remaining interval
-            elapsed = time.time() - t_start
-            time.sleep(max(check_interval - elapsed, 1.0))
-
     def save_results(signum=None, frame=None):
         os.makedirs(args.results_dir, exist_ok=True)
         ts_path = os.path.join(args.results_dir, "timeseries.csv")
@@ -255,6 +170,87 @@ def main():
     import signal
     signal.signal(signal.SIGINT, save_results)
     signal.signal(signal.SIGTERM, save_results)
+
+    while True:
+        t_start = time.time()
+        update_job_states(registry_dir)
+
+        # Discover healthy endpoints from router or registry
+        healthy_endpoints = []
+        registered_job_ids = []
+        if os.path.isdir(registry_dir):
+            for f in glob.glob(os.path.join(registry_dir, "*")):
+                jid = os.path.basename(f)
+                try:
+                    with open(f, "r") as fp:
+                        ep = fp.read().strip()
+                        if ep:
+                            # Quick health check
+                            r = requests.get(f"http://{ep}/health", timeout=1.5)
+                            if r.status_code == 200:
+                                healthy_endpoints.append(ep)
+                                registered_job_ids.append(jid)
+                                if jid in managed_jobs and managed_jobs[jid]["healthy_time"] is None:
+                                    managed_jobs[jid]["healthy_time"] = time.time()
+                                    log_event("JOB_FIRST_HEALTHY", jid)
+                except Exception:
+                    pass
+
+        num_ready = len(healthy_endpoints)
+        metrics = scrape_metrics(healthy_endpoints)
+        now = time.time()
+
+        # Calculate CPU percent rate
+        dt = max(now - last_scrape_time, 1e-3)
+        cpu_delta = max(metrics["cpu_seconds"] - last_cpu_seconds, 0.0)
+        cpu_percent = (cpu_delta / (dt * max(num_ready, 1))) * 100.0 if num_ready > 0 else 0.0
+
+        last_cpu_seconds = metrics["cpu_seconds"]
+        last_scrape_time = now
+
+        timeseries_records.append({
+            "time": round(now, 2),
+            "replicas_ready": num_ready,
+            "waiting": metrics["waiting"],
+            "running": metrics["running"],
+            "cpu": round(cpu_percent, 2),
+            "gpu_nodes": num_ready,
+            "p95_ttft": 0.0
+        })
+
+        # Autoscaling Logic (Same math as Kubernetes HPA / KEDA)
+        desired_replicas = max(num_ready, 1)
+
+        if args.strategy == "b":
+            # KEDA queue based: sum(waiting) / ready_replicas > queue_threshold
+            if num_ready > 0:
+                avg_waiting = metrics["waiting"] / num_ready
+                if avg_waiting > queue_threshold:
+                    desired_replicas = min(num_ready + 1, max_replicas)
+                elif avg_waiting == 0 and num_ready > min_replicas:
+                    desired_replicas = max(num_ready - 1, min_replicas)
+
+        elif args.strategy == "a":
+            # HPA CPU based: ceil(current * (cpu_percent / cpu_target))
+            if num_ready > 0 and cpu_percent > 0:
+                desired_replicas = math.ceil(num_ready * (cpu_percent / cpu_target))
+                desired_replicas = max(min_replicas, min(desired_replicas, max_replicas))
+
+        # Execute scale decisions
+        current_total = len(managed_jobs)
+        if desired_replicas > current_total and current_total < max_replicas:
+            print(f"[Autoscaler] Scaling UP: {current_total} -> {desired_replicas}")
+            submit_replica()
+        elif desired_replicas < num_ready and (now - last_scale_down_time) > scale_down_window:
+            if registered_job_ids and len(registered_job_ids) > min_replicas:
+                newest_jid = sorted(registered_job_ids)[-1]
+                print(f"[Autoscaler] Scaling DOWN: removing newest replica {newest_jid}")
+                cancel_replica(newest_jid)
+                last_scale_down_time = now
+
+        # Sleep remaining interval
+        elapsed = time.time() - t_start
+        time.sleep(max(check_interval - elapsed, 1.0))
 
 
 if __name__ == "__main__":
