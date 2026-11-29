@@ -164,7 +164,44 @@ When Locust finishes, the control job automatically:
 
 ---
 
-## Phase 5: Run the Entire 18-Run Study Automatically
+## Phase 5: Quick A/B Comparison Runner (Strategy A & B Once)
+
+If you only want to run Strategy A and Strategy B once (under Spike traffic, Repeat 1) without waiting for 18 runs:
+
+```bash
+cd ~/Relay-Cloud-ML-main/Relay-Cloud-ML-main
+git pull origin manav
+chmod +x hpc/run_ab_once.sh
+
+# Runs Strategy A, waits, then runs Strategy B (~26 minutes total):
+bash hpc/run_ab_once.sh
+```
+
+---
+
+## Phase 6: Multi-GPU Scale-Up Test (Threshold Sweep)
+
+To observe Slurm dynamically adding a second and third GPU on the cluster under Strategy B:
+
+```bash
+cd ~/Relay-Cloud-ML-main/Relay-Cloud-ML-main
+rm -f /scratch/$USER/relay/registry/*
+
+# Submit Strategy B with sensitive threshold = 2
+sbatch hpc/control.sbatch sweep b spike 1 2
+
+# Watch the autoscaler trigger scale-ups:
+tail -f logs/autoscaler-*.log
+```
+
+In a separate terminal tab, monitor the new GPU jobs provisioning in Slurm:
+```bash
+watch -n 2 squeue -u $USER
+```
+
+---
+
+## Phase 7: Run the Entire 18-Run Study Automatically
 
 To execute the entire main study (all 18 runs: 3 repeats × 3 patterns × 2 strategies) in sequence:
 
@@ -181,7 +218,7 @@ bash hpc/run_study.sh sweep
 
 ---
 
-## Phase 6: Viewing Results & Analyzing Data
+## Phase 8: Viewing Results & Analyzing Data
 
 All results are automatically organized into:
 ```text

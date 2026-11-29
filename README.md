@@ -34,7 +34,10 @@ tail -f logs/vllm-*.out
 # 4. Run an automated experiment run (e.g. Spike traffic with Strategy B)
 sbatch hpc/control.sbatch main b spike 1
 
-# 5. Run the entire 18-run study
+# 5. Quick A/B Comparison (Runs Strategy A then Strategy B once)
+bash hpc/run_ab_once.sh
+
+# 6. Run the entire 18-run study
 bash hpc/run_study.sh main
 ```
 
