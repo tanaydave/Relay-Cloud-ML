@@ -1,0 +1,3 @@
+Method,Name,Error,Occurrences
+POST_stream,/v1/chat/completions:ttft,Exception('Request failed'),1808
+POST,/v1/chat/completions,CatchResponseError('Status 503'),1808
