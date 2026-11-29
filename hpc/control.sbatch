@@ -10,13 +10,18 @@
 #SBATCH --job-name=relay-ctrl
 #SBATCH --account=csci_ga_3033_085-2026fa
 #SBATCH --partition=n2c48m24
-#SBATCH --cpus-per-task=8
-#SBATCH --mem=32GB
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=16GB
 #SBATCH --time=01:30:00
 #SBATCH --output=logs/control-%j.out
 
 set -euo pipefail
 source config/relay.env
+
+# Activate venv if present
+if [ -f "/scratch/${NETID}/relay_env/bin/activate" ]; then
+  source "/scratch/${NETID}/relay_env/bin/activate"
+fi
 
 STUDY="${1:-main}"
 STRATEGY="${2:-b}"
