@@ -38,7 +38,7 @@ class LLMUser(HttpUser):
         payload = {
             "model": MODEL_ID,
             "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": 128,
+            "max_tokens": int(os.environ.get("MAX_TOKENS", 512)),
             "temperature": 0.0,
             "ignore_eos": True,
             "stream": True,
@@ -139,7 +139,7 @@ class RelayTrafficShape(LoadTestShape):
             if run_time < 120:
                 return (4, 4)
             elif run_time <= 420:
-                return (60, 20)
+                return (120, 20)
             else:
                 return (4, 10)
 
