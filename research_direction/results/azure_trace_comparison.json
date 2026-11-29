@@ -1,0 +1,42 @@
+[
+  {
+    "total_requests": 2618,
+    "slo_violations": 2571,
+    "slo_violation_rate_pct": 98.2,
+    "avg_ttft_ms": 111819.06,
+    "p95_ttft_ms": 226617.67,
+    "p99_ttft_ms": 236613.61,
+    "total_gpu_hours": 0.099,
+    "strategy": "1. Kubernetes HPA (CPU Target 60%)"
+  },
+  {
+    "total_requests": 3500,
+    "slo_violations": 2517,
+    "slo_violation_rate_pct": 71.91,
+    "avg_ttft_ms": 15595.26,
+    "p95_ttft_ms": 34653.88,
+    "p99_ttft_ms": 37815.44,
+    "total_gpu_hours": 0.252,
+    "strategy": "2. CNCF KEDA (Queue Threshold T=5)"
+  },
+  {
+    "total_requests": 3500,
+    "slo_violations": 3250,
+    "slo_violation_rate_pct": 92.86,
+    "avg_ttft_ms": 41228.82,
+    "p95_ttft_ms": 60178.55,
+    "p99_ttft_ms": 60888.64,
+    "total_gpu_hours": 0.264,
+    "strategy": "3. Serverless RPS (Target 25 req/s)"
+  },
+  {
+    "total_requests": 3500,
+    "slo_violations": 2444,
+    "slo_violation_rate_pct": 69.83,
+    "avg_ttft_ms": 13805.74,
+    "p95_ttft_ms": 31895.07,
+    "p99_ttft_ms": 36239.28,
+    "total_gpu_hours": 0.38,
+    "strategy": "4. TAP-Scale (Our Proposed Controller)"
+  }
+]
