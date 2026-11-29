@@ -93,22 +93,22 @@ def scrape_metrics(healthy_endpoints: List[str]) -> Dict[str, float]:
     total_cpu_seconds = 0.0
 
     for ep in healthy_endpoints:
-        url = f"http://ep/metrics".replace("ep", ep)
+        url = f"http://{ep}/metrics"
         try:
             r = requests.get(url, timeout=2.0)
             if r.status_code == 200:
                 for line in r.text.splitlines():
-                    if line.startswith("vllm:num_requests_waiting"):
+                    if "num_requests_waiting" in line and not line.startswith("#"):
                         val = float(line.split()[-1])
                         total_waiting += val
-                    elif line.startswith("vllm:num_requests_running"):
+                    elif "num_requests_running" in line and not line.startswith("#"):
                         val = float(line.split()[-1])
                         total_running += val
                     elif "process_cpu_seconds_total" in line and not line.startswith("#"):
                         val = float(line.split()[-1])
                         total_cpu_seconds += val
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[Autoscaler] Scrape error for {ep}: {e}")
 
     return {
         "waiting": total_waiting,

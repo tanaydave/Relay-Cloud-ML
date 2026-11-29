@@ -93,7 +93,7 @@ AUTOSCALER_ARGS="--strategy $STRATEGY --results-dir $RESULTS_DIR"
 if [ -n "$THRESHOLD" ]; then
   AUTOSCALER_ARGS="$AUTOSCALER_ARGS --threshold $THRESHOLD"
 fi
-python3 hpc/autoscaler.py $AUTOSCALER_ARGS > "logs/autoscaler-${SLURM_JOB_ID}.log" 2>&1 &
+python3 -u hpc/autoscaler.py $AUTOSCALER_ARGS > "logs/autoscaler-${SLURM_JOB_ID}.log" 2>&1 &
 AUTOSCALER_PID=$!
 
 # 4. Run Locust Load Test
