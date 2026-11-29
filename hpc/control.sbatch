@@ -109,16 +109,12 @@ locust -f loadtest/locustfile.py \
   --csv "${RESULTS_DIR}/locust" \
   --only-summary
 
-echo "[Control] Locust finished. Waiting 180s stabilization window..."
-sleep 180
-
-# Stop Autoscaler cleanly to write timeseries.csv and events.json
-kill -TERM "$AUTOSCALER_PID" 2>/dev/null || true
-wait "$AUTOSCALER_PID" 2>/dev/null || true
+echo "[Control] Locust finished. Waiting 30s stabilization window..."
+sleep 30
 
 TIMESTAMP_END=$(date -Is)
 
-# Write meta.json
+# Write meta.json first
 python3 -c "
 import json
 meta = {
@@ -136,6 +132,13 @@ meta = {
 with open('${RESULTS_DIR}/meta.json', 'w') as f:
     json.dump(meta, f, indent=2)
 "
+
+# Stop Autoscaler cleanly so it writes timeseries.csv and events.json
+if [ -n "${AUTOSCALER_PID:-}" ]; then
+  echo "[Control] Stopping autoscaler and writing timeseries..."
+  kill -INT "$AUTOSCALER_PID" 2>/dev/null || true
+  wait "$AUTOSCALER_PID" 2>/dev/null || true
+fi
 
 echo "=========================================================="
 echo "Run Complete! Results saved to $RESULTS_DIR"

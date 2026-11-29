@@ -237,9 +237,7 @@ def main():
             elapsed = time.time() - t_start
             time.sleep(max(check_interval - elapsed, 1.0))
 
-    except KeyboardInterrupt:
-        pass
-    finally:
+    def save_results(signum=None, frame=None):
         os.makedirs(args.results_dir, exist_ok=True)
         ts_path = os.path.join(args.results_dir, "timeseries.csv")
         with open(ts_path, "w", newline="") as f:
@@ -252,6 +250,11 @@ def main():
         with open(events_path, "w") as f:
             json.dump({"events": events_records, "jobs": managed_jobs}, f, indent=2)
         print(f"[Autoscaler] Saved timeline events to {events_path}")
+        sys.exit(0)
+
+    import signal
+    signal.signal(signal.SIGINT, save_results)
+    signal.signal(signal.SIGTERM, save_results)
 
 
 if __name__ == "__main__":
