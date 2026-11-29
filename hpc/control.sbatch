@@ -63,12 +63,13 @@ ROUTER_PID=$!
 # Cleanup trap
 cleanup() {
   echo "[Control] Cleaning up background processes and replicas..."
-  kill -TERM "$ROUTER_PID" 2>/dev/null || true
-  kill -TERM "$AUTOSCALER_PID" 2>/dev/null || true
+  kill -9 "$ROUTER_PID" 2>/dev/null || true
+  kill -9 "${AUTOSCALER_PID:-}" 2>/dev/null || true
   scancel -u "$USER" -n relay-vllm 2>/dev/null || true
   rm -f "${REGISTRY}/*" 2>/dev/null || true
+  echo "[Control] Cleanup complete."
 }
-trap cleanup EXIT TERM INT
+trap cleanup EXIT
 
 # 2. Start initial baseline replica (1 GPU)
 echo "[Control] Submitting initial baseline replica..."
