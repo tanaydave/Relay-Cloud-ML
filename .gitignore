@@ -27,3 +27,6 @@ results/synthetic/
 analysis/figures/synthetic/
 analysis/*_synthetic.csv
 results/local/
+
+# raw dataset downloads (too big for GitHub); prepared files in datasets/<name>/ are committed
+datasets/raw/
