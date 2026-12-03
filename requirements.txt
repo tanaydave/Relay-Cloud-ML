@@ -1,0 +1,9 @@
+locust
+requests
+pandas
+matplotlib
+numpy<2.0
+aiohttp
+fastapi
+uvicorn
+httpx
