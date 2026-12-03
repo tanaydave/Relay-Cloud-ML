@@ -3,7 +3,6 @@
 **TAP-Scale** is the research extension of the Relay project. It investigates why traditional cloud autoscalers (**Kubernetes HPA**, **CNCF KEDA**, **Target-RPS**) fail under generative LLM workloads, and introduces a white-box, **Token-Aware Predictive** control plane that bridges internal **vLLM PagedAttention** memory dynamics with real cloud GPU provisioning delays ($T_{\text{cold}} \approx 60\text{–}90\text{s}$).
 
 - **Target Venues:** MLSys / ACM SoCC / IEEE Cloud / EuroSys Workshop
-- **Related Docs:** [`docs/RESEARCH_AUTOSCALING_PROPOSAL.md`](../docs/RESEARCH_AUTOSCALING_PROPOSAL.md) · [`docs/RESEARCH_PERSPECTIVE.md`](../docs/RESEARCH_PERSPECTIVE.md) · [`docs/TOP_CONFERENCE_PAPERS.md`](../docs/TOP_CONFERENCE_PAPERS.md)
 
 ---
 

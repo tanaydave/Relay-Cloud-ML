@@ -1,78 +1,156 @@
-# Running Relay on NYU HPC Torch
+# Running Relay on NYU HPC Burst (OOD / Slurm)
 
-## What HPC is good for here
+Complete step-by-step guide for running Relay on **NYU HPC Burst (Open OnDemand)** using the course allocation (`csci_ga_3033_085-2026fa`).
 
-Torch has free GPUs, so use it to build and test without spending GCP credits:
+---
 
-- Run vLLM and check that it answers
-- Write and debug the Locust script
-- Calibrate Strategy A and B thresholds on one GPU
-- A fallback version of the autoscaling experiment if GCP GPUs are not available
+## 1. Architecture on HPC
 
-Torch has no Kubernetes, so there is no HPA and no KEDA. The HPC version uses:
-
-| GCP piece | Torch replacement |
-| --- | --- |
-| vLLM pod | One Slurm GPU job per replica, `hpc/vllm_replica.sbatch` |
-| Kubernetes Service | `hpc/router.py`, a small round robin proxy |
-| HPA and KEDA | `hpc/autoscaler.py`, which implements the same two rules and calls `sbatch` and `scancel` |
-| Prometheus | The autoscaler scrapes each replica's metrics page and writes `timeseries.csv` |
-| GPU node start | Slurm queue wait, which is its own cold start finding |
-
-The GCP results are the main results. If you also run on Torch, present it as a second platform, not a replacement.
-
-## 0. Access
-
-1. You need an HPC account and an **active project allocation**. Torch jobs require `--account`; check yours with `my_slurm_accounts`. If you have none, ask the professor; allocations are registered by a sponsor at projects.hpc.nyu.edu, on the NYU VPN.
-2. Connect to the NYU VPN, then SSH to Torch using the login address in the Torch New User Guide.
-3. Keep code in `$HOME` and large files in `/scratch/$USER`. Scratch is not backed up and clears files unused for 60 days.
-
-## 1. One time setup
-
-```bash
-cd ~ && git clone <your repo url> && cd relay-autoscaling
-cp config/relay.env.example config/relay.env      # fill NETID, SLURM_ACCOUNT, VLLM_TAG
-bash hpc/download_model.sh                        # pulls the vLLM SIF and model weights to /scratch
+```text
+                       [ control.sbatch (CPU Node: n2c48m24) ]
+                                      │
+              ┌───────────────────────┼───────────────────────┐
+              ▼                       ▼                       ▼
+      [ hpc/router.py ]      [ hpc/autoscaler.py ]    [ Locust Loadgen ]
+     (Port: 15000-25000)      (Checks every 15s)    (Steady/Ramp/Spike)
+              │                       │                       │
+              │              ┌────────┴────────┐              │
+              │              ▼                 ▼              │
+              │        Scale UP:         Scale DOWN:          │
+              │        sbatch GPU       scancel <jid>         │
+              │              │                                │
+              └──────────────┼────────────────────────────────┘
+                             ▼
+                 [ 1 to 3 vLLM Replicas ]
+                 (A100 GPU: c12m85-a100-1)
+                 (Registered in /scratch/$USER/relay/registry)
 ```
 
-If the pull is slow or blocked on the login node, run it inside a short CPU job or on a data transfer node.
+| GCP / K8s Piece | HPC Burst Replacement |
+| :--- | :--- |
+| vLLM pod | One Slurm GPU job per replica (`hpc/vllm_replica.sbatch`) |
+| Kubernetes Service | `hpc/router.py` (async round-robin proxy with `/health` checks) |
+| HPA & KEDA | `hpc/autoscaler.py` (implements Strategy A CPU & Strategy B queue rules via `sbatch`/`scancel`) |
+| Prometheus | `hpc/autoscaler.py` scrapes `/metrics` every 15s and writes `timeseries.csv` |
+| GPU node start | Slurm `CF` provisioning + model load (recorded in `events.json`) |
 
-## 2. Test one replica interactively
+---
 
-```bash
-source config/relay.env
-srun --account="$SLURM_ACCOUNT" --gres=gpu:1 --constraint="$HPC_GPU_CONSTRAINT" \
-     --cpus-per-task=4 --mem=32GB --time=1:00:00 --pty /bin/bash
+## 2. Cluster & Storage Rules
 
-# inside the GPU job
-export HF_HOME=/scratch/$NETID/hf_cache HF_HUB_OFFLINE=1
-apptainer exec --nv --bind /scratch/$NETID "$HPC_SIF" \
-  vllm serve "$HPC_MODEL_DIR" --served-model-name "$MODEL_ID" --port 8000 --max-model-len 4096 &
-# wait for "Application startup complete", then:
-curl localhost:8000/v1/chat/completions -H 'Content-Type: application/json' \
-  -d "{\"model\":\"$MODEL_ID\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}],\"max_tokens\":32}"
-curl -s localhost:8000/metrics | grep num_requests_waiting
-```
+- **Slurm Account:** `csci_ga_3033_085-2026fa` (check with `my_slurm_accounts`; 300 GPU hours total).
+- **GPU Partition (Replicas):** `c12m85-a100-1` (`--gres=gpu:a100:1`) — fastest and matches `hpc/vllm_replica.sbatch`.
+- **CPU Partition (Control / Locust / OOD):** `n2c48m24` (`--cpus-per-task=4 --mem=16GB`).
+- **Storage:** Keep code in `$HOME` (`~/Relay-Cloud-ML-main`). Keep the Singularity `.sif` image, model weights, and Python `venv` in `/scratch/$USER` so `$HOME` quota never fills up.
 
-## 3. Calibrate thresholds on one GPU
+---
 
-In the same job, run Locust headless against `localhost:8000` at 4, 16, 32 and 60 users for 2 minutes each. Record CPU use and waiting requests per level into `results/hpc/calibration.csv`. Use these numbers to set `CPU_TARGET_PERCENT` and `QUEUE_THRESHOLD`.
+## 3. One-Time Setup (CPU Terminal)
 
-## 4. Full HPC experiment, fallback mode
-
-1. Submit the control job, `hpc/control.sbatch`, a CPU job that runs `router.py`, `autoscaler.py` and Locust together.
-2. The autoscaler starts with 1 replica job and adds or cancels `vllm_replica.sbatch` jobs, max 3.
-3. Each replica registers `host:port` in `$RELAY_SCRATCH/registry/`; the router health checks every registered replica and only sends traffic to healthy ones.
-4. Results land in `results/hpc/<study>/...` in the same format as GCP.
+Open an Open OnDemand terminal (**Clusters -> >_Burst Shell Access** or a CPU Jupyter terminal with 4 cores, 16 GB RAM, 0 GPUs):
 
 ```bash
-sbatch --account="$SLURM_ACCOUNT" hpc/control.sbatch main b spike 1
-squeue -u "$NETID"                     # watch replica jobs appear and disappear
+# 1. Enter the repo and sync main
+cd ~/Relay-Cloud-ML-main
+git pull origin main
+
+# 2. Configure relay.env (never commit this file)
+if [ ! -f config/relay.env ]; then
+  cp config/relay.env.example config/relay.env
+  sed -i "s/REPLACE_WITH_YOUR_NETID/$USER/g" config/relay.env
+  sed -i 's/REPLACE_WITH_PINNED_VERSION/v0.6.3.post1/g' config/relay.env
+  sed -i 's/SLURM_ACCOUNT="REPLACE"/SLURM_ACCOUNT="csci_ga_3033_085-2026fa"/g' config/relay.env
+fi
+chmod +x hpc/*.sh
+
+# 3. Create a Python venv in /scratch and install dependencies
+python3 -m venv /scratch/$USER/relay_env
+source /scratch/$USER/relay_env/bin/activate
+pip install --upgrade pip
+pip install -r requirements.txt
+
+# 4. Pull the vLLM Singularity image and Qwen2.5-1.5B-Instruct weights to /scratch
+bash hpc/download_model.sh
 ```
 
-## Known limits to state in the report
+Verify the downloads in `/scratch`:
+```bash
+ls -lh /scratch/$USER/relay/vllm-openai_v0.6.3.post1.sif
+ls -lh /scratch/$USER/models/Qwen2.5-1.5B-Instruct/
+```
 
-- Slurm queue wait adds unpredictable delay to every scale up; record it separately.
-- Replicas may land on different GPU types unless `--constraint` is set; always set it.
-- Torch's per user GPU quota is large, but shared partitions can run out at busy times.
-- Only cancel your own jobs: `scancel -u $NETID -n relay-vllm` cleans up all replicas.
+---
+
+## 4. Smoke Test (1 GPU Replica)
+
+Verify a single A100 replica boots via Singularity and answers requests:
+
+```bash
+rm -f /scratch/$USER/relay/registry/*
+sbatch hpc/vllm_replica.sbatch
+squeue -u $USER
+tail -f logs/vllm-*.out
+```
+
+> **Slurm States:** `PD` = Pending in queue, `CF` = Google Cloud node powering on (~2–4 min; do not cancel), `R` = Running.
+
+Once `logs/vllm-*.out` shows `Application startup complete.`, press `Ctrl + C` and test:
+
+```bash
+export REPLICA_ENDPOINT=$(cat /scratch/$USER/relay/registry/* | head -n 1)
+curl "http://${REPLICA_ENDPOINT}/v1/chat/completions" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"Qwen/Qwen2.5-1.5B-Instruct","messages":[{"role":"user","content":"Hello"}],"max_tokens":32}'
+curl -s "http://${REPLICA_ENDPOINT}/metrics" | grep num_requests_waiting
+
+# Clean up test replica
+scancel -u $USER -n relay-vllm
+rm -f /scratch/$USER/relay/registry/*
+```
+
+---
+
+## 5. Running Experiments
+
+Make sure your venv is active (`source /scratch/$USER/relay_env/bin/activate`) and pass `--export=ALL` if Slurm env retrieval fails.
+
+### Single Run
+```bash
+# Syntax: sbatch --export=ALL hpc/control.sbatch <study> <strategy: a|b> <pattern: steady|ramp|spike> <repeat> [threshold]
+sbatch --export=ALL hpc/control.sbatch main b spike 1
+```
+Monitor live:
+```bash
+squeue -u $USER
+tail -f $(ls -t logs/control-*.out | head -n 1)
+tail -f $(ls -t logs/autoscaler-*.log | head -n 1)
+```
+
+### Quick A/B Comparison (1 Repeat Each, ~26 min)
+```bash
+bash hpc/run_ab_once.sh
+```
+
+### Full Studies
+```bash
+# Main study: 18 runs (strategies a & b × steady, ramp, spike × 3 repeats)
+nohup bash hpc/run_study.sh main > logs/study_main.log 2>&1 &
+
+# Threshold sweep: strategy b × spike × thresholds 2, 5, 10 × 2 repeats
+bash hpc/run_study.sh sweep
+```
+
+Results are saved under `results/hpc/<study>/<strategy>_<pattern>_r<repeat>/` with `meta.json`, `requests.csv`, `timeseries.csv`, and `events.json`.
+
+---
+
+## 6. Emergency Cleanup
+
+Stop all running control and replica jobs immediately so you do not burn GPU hours:
+
+```bash
+scancel -u $USER -n relay-ctrl
+scancel -u $USER -n relay-vllm
+rm -f /scratch/$USER/relay/registry/*
+squeue -u $USER
+```

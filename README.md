@@ -136,7 +136,7 @@ each run's `meta.json`. The 1.1 GB source file is not committed; only the small 
 
 ## 5. Running on NYU HPC
 
-Full commands for every step: **[`README_HPC_MANAV.md`](README_HPC_MANAV.md)**. The short version:
+Full step-by-step guide: **[`docs/RUN_ON_NYU_HPC.md`](docs/RUN_ON_NYU_HPC.md)**. The short version:
 
 | Step | Command | Done when |
 | --- | --- | --- |
@@ -183,7 +183,7 @@ To try the charts without real runs: `python3 analysis/make_synthetic.py`, then
 | Path | What it is |
 | --- | --- |
 | `CLAUDE.md` | Project rules: scope, experiment spec, conventions |
-| `README_HPC_MANAV.md` | Full HPC runbook, step by step |
+| `docs/RUN_ON_NYU_HPC.md` | Complete NYU HPC Burst runbook, step by step |
 | `config/relay.env.example` | Every setting; copy to `config/relay.env` (never committed) |
 | `hpc/` | Slurm jobs: `vllm_replica.sbatch` (one GPU replica), `router.py`, `autoscaler.py`, `control.sbatch` (one run), `run_study.sh`, `run_ab_once.sh`, `download_model.sh` |
 | `loadtest/` | `locustfile.py` (traffic shapes), `prompts.json`, `mock_server.py` (fake vLLM for testing), `smoke_test.py` |

@@ -31,6 +31,6 @@ Every file, 2 to 3 lines each. Claude Code keeps this updated.
 - `k8s/*.yaml`: vLLM Deployment and Service, ServiceMonitor, Strategy A HPA, Strategy B KEDA ScaledObject, Locust pod. Templates filled with envsubst.
 - `monitoring/kps-values.yaml`, `monitoring/relay-dashboard.json`: Prometheus stack settings and the Grafana dashboard.
 - `scripts/gcp/`: cluster create and teardown, GPU proof, image copy, monitoring install, serving deploy, metrics check, calibration, strategy switch, one run (`run_experiment.sh`), whole study (`run_study.sh`), metrics export, scale to zero. Every script has `--help`.
-- `docs/RUN_ON_NYU_HPC.md`: Torch run guide and how the HPC version differs.
+- `docs/RUN_ON_NYU_HPC.md`: Complete NYU HPC Burst (OOD / Slurm) runbook, setup, smoke test, and study execution.
 - `docs/PROMPTS_STEP_BY_STEP.md`: Claude Code prompts, one per build step.
 - `docs/PROMPT_ALL_AT_ONCE.md`: one Claude Code prompt that builds everything.
