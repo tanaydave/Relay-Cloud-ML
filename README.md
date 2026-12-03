@@ -67,6 +67,7 @@ Both run with 1 to 3 replicas, a check every 15 s, and a 120 s wait before scali
 | --- | --- | --- |
 | **A, resource based** (like Kubernetes HPA) | average CPU use of the vLLM replicas | above 60 percent (set after calibration) |
 | **B, load based** (like KEDA) | `sum(vllm:num_requests_waiting)` per replica | more than 5 waiting per replica |
+| **C, token-aware predictive (TAP-Scale)** | `vllm:gpu_cache_usage_perc` ($\Omega$) + EWMA velocity $\hat{\Omega}(t + T_{\text{cold}})$ | projected $\hat{\Omega} > 0.80$ (60s ahead of cold start) |
 
 ### Traffic patterns (spec in `CLAUDE.md`)
 Every request: 128 output tokens, temperature 0, `ignore_eos`, a prompt from `loadtest/prompts.json`.

@@ -91,6 +91,7 @@ def scrape_metrics(healthy_endpoints: List[str]) -> Dict[str, float]:
     total_waiting = 0.0
     total_running = 0.0
     total_cpu_seconds = 0.0
+    total_kv_cache_perc = 0.0
 
     for ep in healthy_endpoints:
         url = f"http://{ep}/metrics"
@@ -104,6 +105,9 @@ def scrape_metrics(healthy_endpoints: List[str]) -> Dict[str, float]:
                     elif "num_requests_running" in line and not line.startswith("#"):
                         val = float(line.split()[-1])
                         total_running += val
+                    elif "gpu_cache_usage_perc" in line and not line.startswith("#"):
+                        val = float(line.split()[-1])
+                        total_kv_cache_perc += val
                     elif "process_cpu_seconds_total" in line and not line.startswith("#"):
                         val = float(line.split()[-1])
                         total_cpu_seconds += val
@@ -114,13 +118,14 @@ def scrape_metrics(healthy_endpoints: List[str]) -> Dict[str, float]:
         "waiting": total_waiting,
         "running": total_running,
         "cpu_seconds": total_cpu_seconds,
+        "kv_cache_perc": total_kv_cache_perc,
     }
 
 
 def main():
     global last_scale_down_time
     parser = argparse.ArgumentParser(description="Relay HPC Autoscaler")
-    parser.add_argument("--strategy", choices=["a", "b", "none"], default="b", help="Autoscaling strategy")
+    parser.add_argument("--strategy", choices=["a", "b", "c", "none"], default="b", help="Autoscaling strategy (a=CPU, b=Queue, c=TAP-Scale)")
     parser.add_argument("--threshold", type=float, default=None, help="Threshold value (queue or cpu %)")
     parser.add_argument("--results-dir", type=str, default=".", help="Directory to save output timeseries.csv")
     args = parser.parse_args()
@@ -135,11 +140,16 @@ def main():
 
     cpu_target = args.threshold or float(os.environ.get("CPU_TARGET_PERCENT", 60.0))
     queue_threshold = args.threshold or float(os.environ.get("QUEUE_THRESHOLD", 5.0))
+    tap_threshold = args.threshold or float(os.environ.get("TAP_SATURATION_THRESHOLD", 0.80))
+    t_cold_s = float(os.environ.get("COLD_START_S", 60.0))
+    ewma_alpha = float(os.environ.get("TAP_EWMA_ALPHA", 0.35))
 
     print(f"[Autoscaler] Strategy: {args.strategy.upper()} | Min: {min_replicas} | Max: {max_replicas} | Interval: {check_interval}s")
 
     last_cpu_seconds = 0.0
     last_scrape_time = time.time()
+    prev_omega = 0.0
+    velocity_ewma = 0.0
 
     # Discover existing replicas registered at start
     if os.path.isdir(registry_dir):
@@ -235,6 +245,21 @@ def main():
             if num_ready > 0 and cpu_percent > 0:
                 desired_replicas = math.ceil(num_ready * (cpu_percent / cpu_target))
                 desired_replicas = max(min_replicas, min(desired_replicas, max_replicas))
+
+        elif args.strategy == "c":
+            # TAP-Scale: KV-cache saturation Omega(t) + EWMA lead-velocity projection over T_cold
+            if num_ready > 0:
+                omega = metrics["kv_cache_perc"] / num_ready
+                instant_vel = (omega - prev_omega) / dt
+                velocity_ewma = (ewma_alpha * instant_vel) + ((1.0 - ewma_alpha) * velocity_ewma)
+                projected_omega = omega + (velocity_ewma * t_cold_s)
+                prev_omega = omega
+
+                if projected_omega > tap_threshold:
+                    needed = math.ceil((projected_omega / 0.65) * num_ready)
+                    desired_replicas = min(max(num_ready + 1, needed), max_replicas)
+                elif omega < 0.25 and num_ready > min_replicas:
+                    desired_replicas = max(num_ready - 1, min_replicas)
 
         # Execute scale decisions
         current_total = len(managed_jobs)

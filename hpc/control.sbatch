@@ -96,18 +96,26 @@ fi
 python3 -u hpc/autoscaler.py $AUTOSCALER_ARGS > "logs/autoscaler-${SLURM_JOB_ID}.log" 2>&1 &
 AUTOSCALER_PID=$!
 
-# 4. Run Locust Load Test
-echo "[Control] Launching Locust with shape: $PATTERN..."
+# 4. Run Load Test (Azure Trace Replay or Locust)
+echo "[Control] Launching load generator with pattern: $PATTERN..."
 export RESULTS_DIR="$RESULTS_DIR"
 export SHAPE="$PATTERN"
 export MODEL_ID="$MODEL_ID"
 
-locust -f loadtest/locustfile.py \
-  --headless \
-  --host "http://127.0.0.1:${ROUTER_PORT}" \
-  --run-time 12m \
-  --csv "${RESULTS_DIR}/locust" \
-  --only-summary
+if [ "$PATTERN" == "azure_conv" ] || [ "$PATTERN" == "azure_code" ]; then
+  python3 -u loadtest/replay_azure.py \
+    --trace "$PATTERN" \
+    --host "http://127.0.0.1:${ROUTER_PORT}" \
+    --model-id "$MODEL_ID" \
+    --results-dir "$RESULTS_DIR"
+else
+  locust -f loadtest/locustfile.py \
+    --headless \
+    --host "http://127.0.0.1:${ROUTER_PORT}" \
+    --run-time 12m \
+    --csv "${RESULTS_DIR}/locust" \
+    --only-summary
+fi
 
 echo "[Control] Locust finished. Waiting 30s stabilization window..."
 sleep 30

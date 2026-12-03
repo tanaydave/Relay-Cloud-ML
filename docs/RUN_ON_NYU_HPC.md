@@ -116,8 +116,9 @@ Make sure your venv is active (`source /scratch/$USER/relay_env/bin/activate`) a
 
 ### Single Run
 ```bash
-# Syntax: sbatch --export=ALL hpc/control.sbatch <study> <strategy: a|b> <pattern: steady|ramp|spike> <repeat> [threshold]
+# Syntax: sbatch --export=ALL hpc/control.sbatch <study> <strategy: a|b|c> <pattern: steady|ramp|spike|azure_conv|azure_code> <repeat> [threshold]
 sbatch --export=ALL hpc/control.sbatch main b spike 1
+sbatch --export=ALL hpc/control.sbatch azure c azure_conv 1
 ```
 Monitor live:
 ```bash
@@ -135,6 +136,12 @@ bash hpc/run_ab_once.sh
 ```bash
 # Main study: 18 runs (strategies a & b × steady, ramp, spike × 3 repeats)
 nohup bash hpc/run_study.sh main > logs/study_main.log 2>&1 &
+
+# 3-strategy comparison on real Azure LLM Inference Traces (conv & code × a, b, c)
+nohup bash hpc/run_study.sh azure > logs/study_azure.log 2>&1 &
+
+# 3-strategy comparison across synthetic shapes (steady, ramp, spike × a, b, c)
+nohup bash hpc/run_study.sh main3 > logs/study_main3.log 2>&1 &
 
 # Threshold sweep: strategy b × spike × thresholds 2, 5, 10 × 2 repeats
 bash hpc/run_study.sh sweep

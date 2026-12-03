@@ -29,6 +29,7 @@ Every file, 2 to 3 lines each. Claude Code keeps this updated.
 - `analysis/make_synthetic.py`: writes FAKE runs to `results/synthetic/` (git ignored) to test the analysis before real runs. Never report these numbers.
 
 ## Load test helpers and local checks
+- `loadtest/replay_azure.py`: async replay driver that sends prepared Azure 2024 trace requests (`datasets/azure/*.jsonl.gz`) at their scheduled `offset_s` to `/v1/completions` and writes `requests.csv`.
 - `loadtest/mock_server.py`: standard library fake vLLM with streaming, `/health` and `/metrics`; `--max-seqs` makes `vllm:num_requests_waiting` rise under load.
 - `loadtest/smoke_test.py`: sends one streaming chat request and prints the answer, TTFT and latency.
 - `scripts/check_local.sh`: every check that needs no cloud or GPU: script syntax, Python compile, manifest rendering, mock server load test, synthetic analysis.

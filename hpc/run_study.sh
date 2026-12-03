@@ -1,12 +1,13 @@
 #!/bin/bash
 # Runs every experiment for a study in sequence on NYU HPC.
 # Usage:
-#   bash hpc/run_study.sh <main|sweep|warm>
+#   bash hpc/run_study.sh <main|main3|azure|sweep|warm> [repeats]
 #
 set -euo pipefail
 source config/relay.env
 
 STUDY="${1:-main}"
+REPEATS="${2:-}"
 
 echo "=========================================================="
 echo "Relay HPC Study Runner: $STUDY"
@@ -29,7 +30,7 @@ run_one() {
   fi
 
   echo ">>> Submitting Job: Study=$STUDY Strategy=$strat Pattern=$pat Repeat=$rep Threshold=$thresh"
-  local job_id=$(sbatch --parsable hpc/control.sbatch "$STUDY" "$strat" "$pat" "$rep" "$thresh")
+  local job_id=$(sbatch --parsable --export=ALL hpc/control.sbatch "$STUDY" "$strat" "$pat" "$rep" "$thresh")
   echo "Job ID: $job_id queued. Waiting for completion..."
 
   while squeue -j "$job_id" 2>/dev/null | grep -q "$job_id"; do
@@ -41,11 +42,30 @@ run_one() {
 
 if [ "$STUDY" == "main" ]; then
   # 18 runs: strategies a and b, patterns steady ramp spike, 3 repeats each
-  for rep in 1 2 3; do
+  for rep in $(seq 1 "${REPEATS:-3}"); do
     for pat in steady ramp spike; do
-      # Alternate strategies A and B
       run_one "a" "$pat" "$rep"
       run_one "b" "$pat" "$rep"
+    done
+  done
+
+elif [ "$STUDY" == "main3" ]; then
+  # 3-strategy comparison (a, b, c) across steady, ramp, spike
+  for rep in $(seq 1 "${REPEATS:-3}"); do
+    for pat in steady ramp spike; do
+      run_one "a" "$pat" "$rep"
+      run_one "b" "$pat" "$rep"
+      run_one "c" "$pat" "$rep"
+    done
+  done
+
+elif [ "$STUDY" == "azure" ]; then
+  # 3-strategy comparison (a, b, c) on real Azure LLM Inference Trace 2024 (conv & code)
+  for rep in $(seq 1 "${REPEATS:-1}"); do
+    for pat in azure_conv azure_code; do
+      run_one "a" "$pat" "$rep"
+      run_one "b" "$pat" "$rep"
+      run_one "c" "$pat" "$rep"
     done
   done
 
