@@ -20,8 +20,10 @@ Research question: does scaling on waiting requests keep response times low with
 
 ## Two platforms
 
-1. GCP, the primary platform for graded results: GKE, one L4 GPU per replica, HPA for Strategy A, KEDA for Strategy B, kube-prometheus-stack for metrics.
-2. NYU HPC Torch, for free GPU development, calibration, and a fallback experiment: Slurm jobs, Apptainer, one GPU job per replica, our own Python autoscaler implementing the same two strategies, and a small Python router.
+Decision, Dec 3, 2026: every experiment runs on NYU HPC. GCP was tried and is kept only to show the design.
+
+1. NYU HPC (Burst), the platform for all results: Slurm jobs, Singularity or Apptainer, one GPU job per replica, our own Python autoscaler implementing the same two strategies (`hpc/autoscaler.py`), and a small Python router (`hpc/router.py`).
+2. GCP, tried, not used for results: GKE, HPA for Strategy A, KEDA for Strategy B, kube-prometheus-stack for metrics. L4 quota was denied, so the scripts default to one A100 split into 3 MIG slices. Kept in `k8s/`, `scripts/gcp/` and `monitoring/`; do not extend them unless asked.
 
 Shared code must not assume one platform. Platform specific code lives in `k8s/` and `scripts/gcp/` for GCP, and `hpc/` for Torch.
 

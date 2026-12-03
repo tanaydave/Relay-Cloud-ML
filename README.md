@@ -43,6 +43,19 @@ bash hpc/run_study.sh main
 
 ---
 
+## GCP attempt (not used for results)
+
+We first designed Relay for GKE: HPA for Strategy A, KEDA for Strategy B, Prometheus for metrics, one A100
+split into 3 MIG slices after L4 quota was denied. The team then moved every experiment to NYU HPC. The GKE
+manifests and scripts are kept in `k8s/`, `scripts/gcp/` and `monitoring/`, with the guide in
+[`docs/RUN_ON_GCP.md`](docs/RUN_ON_GCP.md). They have not run on a real cluster.
+
+## Analysis and local checks
+
+- `analysis/`: metrics (`relay_data.py`), cold start breakdown (`coldstart.py`), charts (`make_charts.py`), notebook.
+  `python3 analysis/make_charts.py --platform hpc` reads run folders under `results/hpc/` that have `meta.json`.
+- `loadtest/mock_server.py`: a fake vLLM server for testing without a GPU. `scripts/check_local.sh` runs every free check.
+
 ## Repository Layout
 
 | Directory / File | Description |
