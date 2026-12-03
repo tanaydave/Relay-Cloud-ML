@@ -1,73 +1,211 @@
 # Relay: Autoscaling LLM Inference
 
-Relay serves `Qwen/Qwen2.5-1.5B-Instruct` with vLLM and compares two autoscaling strategies under changing traffic patterns:
+Relay serves one language model, `Qwen/Qwen2.5-1.5B-Instruct` in FP16, with vLLM, and compares two ways of
+adding and removing GPU replicas as traffic changes. NYU Cloud and Machine Learning course project, 3 people.
 
-- **Strategy A (Resource-based):** Scale on replica CPU utilization (replicating Kubernetes HPA).
-- **Strategy B (Load-based):** Scale on waiting requests in vLLM's queue (`num_requests_waiting`, replicating KEDA).
+**Research question:** does scaling on waiting requests keep response times low with fewer GPU hours than
+scaling on CPU use?
 
-Platforms:
-- **Primary / Fallback:** NYU HPC Burst (Slurm + Singularity + A100/L4 GPUs).
-- **Optional Cloud:** Google Kubernetes Engine (GKE + L4 GPUs).
+| | |
+| --- | --- |
+| Presentation | Dec 10, 2026 |
+| Final report and code | Dec 18, 2026 |
+| Platform for all results | NYU HPC Burst (Slurm, A100 GPUs) |
+| Project rules | [`CLAUDE.md`](CLAUDE.md): scope, experiment spec, conventions. Wins when docs disagree. |
 
 ---
 
-## Quickstart for NYU HPC Burst (Open OnDemand)
+## Contents
 
-For complete step-by-step instructions with exact commands, see:
-👉 **[`README_HPC_MANAV.md`](README_HPC_MANAV.md)**
+1. [Where things stand](#1-where-things-stand)
+2. [How we work together](#2-how-we-work-together)
+3. [The experiment](#3-the-experiment)
+4. [Dataset: Azure LLM Inference Trace 2024](#4-dataset-azure-llm-inference-trace-2024)
+5. [Running on NYU HPC](#5-running-on-nyu-hpc)
+6. [Analysing results](#6-analysing-results)
+7. [Repository layout](#7-repository-layout)
+8. [Other work in the repo](#8-other-work-in-the-repo)
 
-### Fast Execution Overview:
+---
+
+## 1. Where things stand
+
+Last updated Dec 3, 2026.
+
+| Piece | Status |
+| --- | --- |
+| vLLM replica on an HPC A100 | Works (`hpc/vllm_replica.sbatch`) |
+| HPC router, autoscaler, control job | Built; first runs done (`results/hpc/`) |
+| Saved results for analysis | **Open:** runs write `requests.csv` only. The analysis also needs `meta.json`, `timeseries.csv` and `events.json` (see section 6) |
+| Traffic settings | **Open:** `loadtest/locustfile.py` uses a 120 user spike and 512 output tokens; the spec in `CLAUDE.md` says 60 users and 128 tokens. Team to decide, then make both match |
+| Calibration of thresholds | To do, before the main study |
+| Main study (18 runs) | To do |
+| Azure trace replay (section 4) | Planned, not built yet |
+| Analysis and charts | Built (`analysis/`), tested on synthetic data |
+| GCP version | Tried, not used for results (section 8) |
+
+---
+
+## 2. How we work together
+
+- **One shared branch: `main`.** Make a short branch for each change, open a pull request, and have one teammate look before merging.
+- **Never commit** `config/relay.env`, keys or tokens. Copy `config/relay.env.example` to `config/relay.env` and fill in your own NetID.
+- **Results are committed:** one folder per run under `results/hpc/`. Do not edit a finished run; delete the folder and rerun instead.
+- **GPU hours:** the course account has 300. Cancel what you start: `scancel -u $USER -n relay-vllm`.
+- **New files** get a 2 to 3 line entry in [`docs/FILES.md`](docs/FILES.md), so anyone can explain any file.
+
+---
+
+## 3. The experiment
+
+### Two strategies
+Both run with 1 to 3 replicas, a check every 15 s, and a 120 s wait before scaling down.
+
+| Strategy | Scales on | Scales up when |
+| --- | --- | --- |
+| **A, resource based** (like Kubernetes HPA) | average CPU use of the vLLM replicas | above 60 percent (set after calibration) |
+| **B, load based** (like KEDA) | `sum(vllm:num_requests_waiting)` per replica | more than 5 waiting per replica |
+
+### Traffic patterns (spec in `CLAUDE.md`)
+Every request: 128 output tokens, temperature 0, `ignore_eos`, a prompt from `loadtest/prompts.json`.
+
+| Pattern | Shape | Length |
+| --- | --- | --- |
+| steady | 8 users | 600 s |
+| ramp | 2 rising evenly to 60 users | 600 s |
+| spike | 4 users, 60 users from 120 s to 420 s, then 4 users | 720 s |
+| azure (planned) | real arrival times and token lengths from the Azure trace, section 4 | about 720 s |
+
+### Studies
+1. **Main:** strategies a and b × steady, ramp, spike × 3 repeats = 18 runs.
+2. **Cold start breakdown:** for every scale up, how long went to the Slurm queue and to loading the model.
+3. **Threshold sweep:** strategy b, spike, thresholds 2, 5 and 10 × 2 repeats.
+
+### What we measure
+SLO violation rate (share of requests whose time to first token is over 2 s), p50 and p95 latency, failed
+requests, time to scale, and GPU hours. Exact definitions: the docstring of `analysis/relay_data.py`.
+
+---
+
+## 4. Dataset: Azure LLM Inference Trace 2024
+
+We use the production trace that Microsoft published with the **DynamoLLM** paper, so one traffic pattern
+comes from real users instead of a made-up shape.
+
+- **Paper:** Stojkovic, Zhang, Goiri, Torrellas, Choukse. *DynamoLLM: Designing LLM Inference Clusters for
+  Performance and Energy Efficiency.* HPCA 2025. [arXiv 2408.00741](https://arxiv.org/abs/2408.00741)
+- **Data:** [Azure/AzurePublicDataset, AzureLLMInferenceDataset2024](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2024.md),
+  CC-BY license. Two CSV files, conversation (`AzureLLMInferenceTrace_conv_1week.csv`) and coding
+  (`AzureLLMInferenceTrace_code_1week.csv`), collected May 2024.
+- **Columns:** `TIMESTAMP` (when the request arrived), `ContextTokens` (prompt length), `GeneratedTokens`
+  (answer length). No prompt text, for privacy.
+
+### What the conversation trace looks like
+Measured by us on Dec 3, 2026 from the full file (1.1 GB):
+
+| | |
+| --- | --- |
+| Requests | 27.3 million, May 12 to 18, 2024 |
+| Arrival rate | 45 per second on average; per minute, 17 to 85 per second |
+| Daily cycle | about 33 per second at night (UTC) up to 59 per second in the afternoon |
+| Fastest change | 1.7× within 15 minutes; no sudden spikes at minute scale |
+| Prompt length | median 937 tokens, mean 1,634, 99th percentile 6,654 |
+| Answer length | median 40 tokens, mean 106, 99th percentile 693 |
+| Fits in 4,096 tokens (prompt + answer) | 90.3 percent of requests |
+
+Real requests are mostly **long prompts with short answers**, unlike our fixed 128 token test requests,
+and real traffic changes **slowly** over the day. Both are reasons to test on it next to the spike pattern.
+
+### How we will replay it (planned)
+1. **Shorter and smaller:** a full day of traffic squeezed into about 12 minutes, keeping a random share of requests
+   so the busiest part needs about 3 replicas. Arrival order, the daily shape and every token length stay real.
+2. **Exact prompt lengths without the text:** vLLM's `/v1/completions` accepts a prompt as a list of token IDs,
+   so each request sends `ContextTokens` random token IDs and asks for exactly `GeneratedTokens` tokens
+   (`max_tokens` plus `ignore_eos`).
+3. **Requests arrive on schedule:** each request is sent at its scheduled time, even if earlier ones are still running,
+   which is how real users arrive.
+4. **Long prompts:** raise `MAX_MODEL_LEN` to 8,192 (keeps about 99 percent), and record the rest as dropped.
+
+Every choice (time window, how much time is squeezed, share kept, cap) is saved next to the replay file and in
+each run's `meta.json`. The 1.1 GB source file is not committed; only the small replay file will be.
+
+> The data in `research_direction/datasets/` (`traces.db`, `azure_trace_sample.json`) is **generated**
+> by `download_traces.py` to look like this trace. It is not the Azure data and must not be reported as such.
+
+---
+
+## 5. Running on NYU HPC
+
+Full commands for every step: **[`README_HPC_MANAV.md`](README_HPC_MANAV.md)**. The short version:
+
+| Step | Command | Done when |
+| --- | --- | --- |
+| 1. Get the code | `git clone` the repo, or `git pull origin main` | |
+| 2. Settings | `cp config/relay.env.example config/relay.env`, set `NETID` and `VLLM_TAG` | |
+| 3. Python packages | `pip install --user -r requirements.txt` | |
+| 4. Image and model, once | `bash hpc/download_model.sh` | it prints `model ready at ...` |
+| 5. Test one GPU replica | `sbatch hpc/vllm_replica.sbatch`, then `tail -f logs/vllm-*.out` | `Application startup complete`; then `scancel` it |
+| 6. One run | `sbatch hpc/control.sbatch main b spike 1` | a folder in `results/hpc/main/` |
+| 7. Strategy A and B once | `bash hpc/run_ab_once.sh` | two folders, about 26 minutes |
+| 8. Whole main study | `bash hpc/run_study.sh main` | 18 folders |
+
+Watch with `squeue -u $USER`. Stop everything: `scancel -u $USER -n relay-ctrl; scancel -u $USER -n relay-vllm`.
+
+---
+
+## 6. Analysing results
 
 ```bash
-# 1. Setup & Dependencies
-git pull origin manav
-pip install --user -r requirements.txt
-chmod +x hpc/*.sh
-
-# 2. Download container & model to /scratch (one-time setup)
-bash hpc/download_model.sh
-
-# 3. Quick smoke test on 1 GPU
-sbatch hpc/vllm_replica.sbatch
-tail -f logs/vllm-*.out
-
-# 4. Run an automated experiment run (e.g. Spike traffic with Strategy B)
-sbatch hpc/control.sbatch main b spike 1
-
-# 5. Quick A/B Comparison (Runs Strategy A then Strategy B once)
-bash hpc/run_ab_once.sh
-
-# 6. Run the entire 18-run study
-bash hpc/run_study.sh main
+pip install -r requirements.txt
+python3 analysis/coldstart.py --platform hpc        # results/hpc/coldstart.csv, one row per scale up
+python3 analysis/make_charts.py --platform hpc      # charts in analysis/figures/, summary tables
 ```
+
+The analysis reads every run folder under `results/hpc/<study>/<run>/` that has all four files:
+
+| File | Contents |
+| --- | --- |
+| `meta.json` | all settings, start and end times, git commit, platform |
+| `requests.csv` | `start, ttft_s, latency_s, ok` per request |
+| `timeseries.csv` | every 15 s: `time, replicas_ready, waiting, running, cpu, gpu_nodes, p95_ttft` |
+| `events.json` | when each replica job was submitted, started and became healthy (format: docstring of `analysis/coldstart.py`) |
+
+Folders without `meta.json` are skipped, so the current runs in `results/hpc/` do not show up yet.
+
+To try the charts without real runs: `python3 analysis/make_synthetic.py`, then
+`python3 analysis/make_charts.py --platform synthetic`. These numbers are fake; never report them.
+`scripts/check_local.sh` runs every check that needs no GPU.
 
 ---
 
-## GCP attempt (not used for results)
+## 7. Repository layout
 
-We first designed Relay for GKE: HPA for Strategy A, KEDA for Strategy B, Prometheus for metrics, one A100
-split into 3 MIG slices after L4 quota was denied. The team then moved every experiment to NYU HPC. The GKE
-manifests and scripts are kept in `k8s/`, `scripts/gcp/` and `monitoring/`, with the guide in
-[`docs/RUN_ON_GCP.md`](docs/RUN_ON_GCP.md). They have not run on a real cluster.
+| Path | What it is |
+| --- | --- |
+| `CLAUDE.md` | Project rules: scope, experiment spec, conventions |
+| `README_HPC_MANAV.md` | Full HPC runbook, step by step |
+| `config/relay.env.example` | Every setting; copy to `config/relay.env` (never committed) |
+| `hpc/` | Slurm jobs: `vllm_replica.sbatch` (one GPU replica), `router.py`, `autoscaler.py`, `control.sbatch` (one run), `run_study.sh`, `run_ab_once.sh`, `download_model.sh` |
+| `loadtest/` | `locustfile.py` (traffic shapes), `prompts.json`, `mock_server.py` (fake vLLM for testing), `smoke_test.py` |
+| `analysis/` | Metric definitions, cold start breakdown, charts, notebook |
+| `results/` | One folder per run, committed |
+| `docs/` | `FILES.md` (every file explained), run guides, research notes |
+| `k8s/`, `scripts/gcp/`, `monitoring/` | GCP attempt, not used for results |
+| `research_direction/` | TAP-Scale research extension, simulation only |
+| `report/` | Report and slide material |
 
-## Analysis and local checks
+---
 
-- `analysis/`: metrics (`relay_data.py`), cold start breakdown (`coldstart.py`), charts (`make_charts.py`), notebook.
-  `python3 analysis/make_charts.py --platform hpc` reads run folders under `results/hpc/` that have `meta.json`.
-- `loadtest/mock_server.py`: a fake vLLM server for testing without a GPU. `scripts/check_local.sh` runs every free check.
+## 8. Other work in the repo
 
-## Repository Layout
+### GCP attempt (not used for results)
+We first designed Relay for Google Kubernetes Engine: HPA for Strategy A, KEDA for Strategy B, Prometheus for
+metrics, and one A100 split into 3 MIG slices after our L4 GPU quota was denied. The team then moved every
+experiment to NYU HPC. The manifests and scripts are kept in `k8s/`, `scripts/gcp/` and `monitoring/`, with the
+guide in [`docs/RUN_ON_GCP.md`](docs/RUN_ON_GCP.md). They have not run on a real cluster.
 
-| Directory / File | Description |
-| :--- | :--- |
-| `README_HPC_MANAV.md` | Complete end-to-end runbook for NYU HPC Burst |
-| `config/relay.env.example` | Template for environment variables and cluster settings |
-| `hpc/download_model.sh` | Pulls vLLM Singularity image and model weights to `/scratch` |
-| `hpc/vllm_replica.sbatch` | Slurm batch script to run a vLLM replica on an A100 GPU |
-| `hpc/router.py` | Reverse proxy load-balancing requests across active replicas |
-| `hpc/autoscaler.py` | Controller implementing Strategy A (CPU) and Strategy B (Queue) |
-| `hpc/control.sbatch` | Orchestration CPU job running router, autoscaler, and Locust |
-| `hpc/run_study.sh` | Shell script iterating through all experiment runs in sequence |
-| `loadtest/locustfile.py` | Streaming Locust load test with `steady`, `ramp`, and `spike` shapes |
-| `loadtest/prompts.json` | 50 technical test prompts for LLM inference |
-| `results/` | Output directory storing `meta.json`, `requests.csv`, `timeseries.csv`, `events.json` |
+### TAP-Scale research extension
+[`research_direction/`](research_direction/README.md) proposes a third autoscaler that scales on how full
+vLLM's GPU memory cache is and predicts demand ahead of the GPU start-up delay. Its current results come from
+a simulator running on generated traffic, not from real GPUs or the Azure data. In the report it is future work,
+unless it is built as an optional Strategy C on HPC after the main study.
