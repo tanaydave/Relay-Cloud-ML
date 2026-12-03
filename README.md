@@ -41,6 +41,7 @@ Last updated Dec 3, 2026.
 | Calibration of thresholds | To do, before the main study |
 | Main study (18 runs) | To do |
 | Azure trace replay (section 4) | Planned, not built yet |
+| ShareGPT v3 prompts | Downloaded and prepared: 52,129 real prompts in `datasets/sharegpt/` |
 | Analysis and charts | Built (`analysis/`), tested on synthetic data |
 | GCP version | Tried, not used for results (section 8) |
 
@@ -186,6 +187,7 @@ To try the charts without real runs: `python3 analysis/make_synthetic.py`, then
 | `docs/RUN_ON_NYU_HPC.md` | Complete NYU HPC Burst runbook, step by step |
 | `config/relay.env.example` | Every setting; copy to `config/relay.env` (never committed) |
 | `hpc/` | Slurm jobs: `vllm_replica.sbatch` (one GPU replica), `router.py`, `autoscaler.py`, `control.sbatch` (one run), `run_study.sh`, `run_ab_once.sh`, `download_model.sh` |
+| `datasets/` | Workload datasets: ShareGPT v3 prompts (prepared), Azure trace (next), see [`datasets/README.md`](datasets/README.md) |
 | `loadtest/` | `locustfile.py` (traffic shapes), `prompts.json`, `mock_server.py` (fake vLLM for testing), `smoke_test.py` |
 | `analysis/` | Metric definitions, cold start breakdown, charts, notebook |
 | `results/` | One folder per run, committed |
