@@ -12,7 +12,25 @@ Every file, 2 to 3 lines each. Claude Code keeps this updated.
 - `k8s/loadgen.yaml`: Locust pod inside the cluster; runs start with kubectl exec.
 - `hpc/vllm_replica.sbatch`: one vLLM replica as a Torch GPU job; registers host and port for the router.
 - `hpc/download_model.sh`: one time pull of the vLLM SIF and model weights into /scratch.
-- `docs/RUN_ON_GCP.md`: GCP run guide from zero to teardown.
+- `docs/RUN_ON_GCP.md`: GCP run guide from zero to teardown. GCP was tried, not used for results; see the note at its top.
+- `docs/VERIFY.md`: step by step verification. Part 1 (free local checks) applies to shared code; parts 2 and 3 are GCP only.
+
+## Analysis (shared by both platforms)
+- `analysis/relay_data.py`: loads run folders (`results/<platform>/<study>/<run>/` with `meta.json`) and computes per run metrics: SLO violation rate, p50 and p95 TTFT and latency, GPU hours, time to scale. Its docstring defines every metric.
+- `analysis/coldstart.py --platform hpc`: splits every scale up into decision, queue wait (node start), model load and other. Reads `events.json` in the format its docstring gives.
+- `analysis/make_charts.py --platform hpc`: writes slide ready PNGs to `analysis/figures/` plus summary tables. Skips charts whose study has no runs.
+- `analysis/relay_analysis.ipynb`: notebook view of the same tables and charts; set `PLATFORM` in the first cell.
+- `analysis/make_synthetic.py`: writes FAKE runs to `results/synthetic/` (git ignored) to test the analysis before real runs. Never report these numbers.
+
+## Load test helpers and local checks
+- `loadtest/mock_server.py`: standard library fake vLLM with streaming, `/health` and `/metrics`; `--max-seqs` makes `vllm:num_requests_waiting` rise under load.
+- `loadtest/smoke_test.py`: sends one streaming chat request and prints the answer, TTFT and latency.
+- `scripts/check_local.sh`: every check that needs no cloud or GPU: script syntax, Python compile, manifest rendering, mock server load test, synthetic analysis.
+
+## GCP (tried, not used for results)
+- `k8s/*.yaml`: vLLM Deployment and Service, ServiceMonitor, Strategy A HPA, Strategy B KEDA ScaledObject, Locust pod. Templates filled with envsubst.
+- `monitoring/kps-values.yaml`, `monitoring/relay-dashboard.json`: Prometheus stack settings and the Grafana dashboard.
+- `scripts/gcp/`: cluster create and teardown, GPU proof, image copy, monitoring install, serving deploy, metrics check, calibration, strategy switch, one run (`run_experiment.sh`), whole study (`run_study.sh`), metrics export, scale to zero. Every script has `--help`.
 - `docs/RUN_ON_NYU_HPC.md`: Torch run guide and how the HPC version differs.
 - `docs/PROMPTS_STEP_BY_STEP.md`: Claude Code prompts, one per build step.
 - `docs/PROMPT_ALL_AT_ONCE.md`: one Claude Code prompt that builds everything.

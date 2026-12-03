@@ -7,3 +7,4 @@ aiohttp
 fastapi
 uvicorn
 httpx
+jupyter      # analysis/relay_analysis.ipynb only
