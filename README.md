@@ -60,8 +60,8 @@ Last updated Dec 3, 2026.
 
 ## 3. The experiment
 
-### Two strategies
-Both run with 1 to 3 replicas, a check every 15 s, and a 120 s wait before scaling down.
+### Three strategies
+All three run with 1 to 3 replicas, a check every 15 s, and a 120 s wait before scaling down.
 
 | Strategy | Scales on | Scales up when |
 | --- | --- | --- |
@@ -69,20 +69,27 @@ Both run with 1 to 3 replicas, a check every 15 s, and a 120 s wait before scali
 | **B, load based** (like KEDA) | `sum(vllm:num_requests_waiting)` per replica | more than 5 waiting per replica |
 | **C, token-aware predictive (TAP-Scale)** | `vllm:gpu_cache_usage_perc` ($\Omega$) + EWMA velocity $\hat{\Omega}(t + T_{\text{cold}})$ | projected $\hat{\Omega} > 0.80$ (60s ahead of cold start) |
 
-### Traffic patterns (spec in `CLAUDE.md`)
-Every request: 128 output tokens, temperature 0, `ignore_eos`, a prompt from `loadtest/prompts.json`.
+### Real Dataset Workloads & Traffic Routing (Primary Evaluation)
+Instead of artificial step-function user spikes, our primary 3-strategy evaluation replays real production arrival timestamps and token-length distributions across **3 dataset workloads**:
 
-| Pattern | Shape | Length |
-| --- | --- | --- |
-| steady | 8 users | 600 s |
-| ramp | 2 rising evenly to 60 users | 600 s |
-| spike | 4 users, 60 users from 120 s to 420 s, then 4 users | 720 s |
-| azure (planned) | real arrival times and token lengths from the Azure trace, section 4 | about 720 s |
+| Test / Workload | Source & File | Traffic & Token Profile | Length |
+| :--- | :--- | :--- | :--- |
+| **`azure_conv`** | `datasets/azure/azure_conv_20240515_24h_in_720s_20rps.jsonl.gz` | 24h Azure Conversation trace squeezed to 720s (~20 RPS, 2× daily swing; prefill-heavy: median 998 prompt / 40 answer tokens) | 720 s |
+| **`azure_code`** | `datasets/azure/azure_code_20240515_24h_in_720s_20rps.jsonl.gz` | 24h Azure Coding trace squeezed to 720s (~20 RPS, 12× swing from 4 to 46 RPS; high burstiness) | 720 s |
+| **`sharegpt`** | `datasets/sharegpt/sharegpt_v3_first_turns.jsonl.gz` | 52,129 real ChatGPT first-turn prompts (decode-heavy: median 28 prompt / 251 answer tokens) | configurable |
+
+**How traffic is routed into the model:**
+1. **Timestamp-Accurate Dispatch (`loadtest/replay_azure.py`):** Reads the prepared `.jsonl.gz` trace and fires each request asynchronously at its exact `offset_s` arrival timestamp—even if earlier requests are still running—preserving real Poisson bursts and daily curves.
+2. **Exact Token Reproduction:** Each request is sent to `/v1/completions` (`stream=True`, `temperature=0`, `max_tokens=generated_tokens`, `ignore_eos=True`) using real ShareGPT text sliced to exact `ContextTokens`.
+3. **Health-Checked Round-Robin Proxy (`hpc/router.py`):** Every 5 s, the router reads `/scratch/$USER/relay/registry/`, checks `/health` on each active Slurm A100 replica, and round-robins streaming requests across healthy GPUs while `hpc/autoscaler.py` polls `/metrics` every 15 s and scales replicas via `sbatch`/`scancel`.
+
+*(Synthetic Locust shapes `steady` [8 users, 600s], `ramp` [2→60 users, 600s], and `spike` [4→60→4 users, 720s] remain in `loadtest/locustfile.py` for calibration and baseline checks.)*
 
 ### Studies
-1. **Main:** strategies a and b × steady, ramp, spike × 3 repeats = 18 runs.
-2. **Cold start breakdown:** for every scale up, how long went to the Slurm queue and to loading the model.
-3. **Threshold sweep:** strategy b, spike, thresholds 2, 5 and 10 × 2 repeats.
+1. **3-Strategy Azure Evaluation (`hpc/run_study.sh azure`):** strategies `a`, `b`, `c` × `azure_conv`, `azure_code`.
+2. **Main Synthetic Study (`hpc/run_study.sh main` / `main3`):** strategies `a`, `b` (and `c`) × `steady`, `ramp`, `spike` × 3 repeats.
+3. **Cold start breakdown:** for every scale up, how long went to the Slurm queue (`CF`/`PD`) and to loading the model.
+4. **Threshold sweep:** strategy `b`, spike, thresholds 2, 5 and 10 × 2 repeats.
 
 ### What we measure
 SLO violation rate (share of requests whose time to first token is over 2 s), p50 and p95 latency, failed
@@ -133,10 +140,7 @@ The coding trace changes 12× over the squeezed day (4 to 46 requests per second
 4. **Long prompts:** raise `MAX_MODEL_LEN` to 8,192 (keeps about 99 percent), and record the rest as dropped.
 
 Every choice (time window, how much time is squeezed, share kept, cap) is saved next to the replay file and in
-each run's `meta.json`. The 1.1 GB source file is not committed; only the small replay file will be.
-
-> The data in `research_direction/datasets/` (`traces.db`, `azure_trace_sample.json`) is **generated**
-> by `download_traces.py` to look like this trace. It is not the Azure data and must not be reported as such.
+each run's `meta.json`. The 1.1 GB source file is not committed; only the small replay file is.
 
 ### ShareGPT v3 (downloaded and prepared)
 Real ChatGPT conversations (`datasets/sharegpt/sharegpt_v3_first_turns.jsonl.gz`, 52,129 kept first-turn requests, Apache-2.0) filtered like vLLM's `benchmark_serving.py`: median prompt 28 tokens, median answer 251 tokens (decode-heavy, complementing Azure's prefill-heavy trace). Rebuild with `pip install tokenizers && python3 datasets/prepare_sharegpt.py`.
@@ -215,7 +219,5 @@ experiment to NYU HPC. The manifests and scripts are kept in `k8s/`, `scripts/gc
 guide in [`docs/RUN_ON_GCP.md`](docs/RUN_ON_GCP.md). They have not run on a real cluster.
 
 ### TAP-Scale research extension
-`research_direction/` proposes a third autoscaler (`TAPScaleController`) that scales on how full
-vLLM's GPU memory cache is and predicts demand ahead of the GPU start-up delay. Its current results come from
-a discrete-event simulator running on generated traffic (`traces.db`), not from real GPUs or the Azure data. In the report it is future work,
-unless it is built as an optional Strategy C on HPC after the main study.
+`research_direction/` proposes the Strategy C autoscaler (`TAPScaleController`) that scales on how full
+vLLM's GPU memory cache is and predicts demand ahead of the GPU start-up delay. Its offline discrete-event simulator is kept in `research_direction/`, while live Strategy C is wired directly into `hpc/autoscaler.py --strategy c` for real A100 testing on NYU HPC.
