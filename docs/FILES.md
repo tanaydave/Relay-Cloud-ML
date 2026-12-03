@@ -16,7 +16,6 @@ Every file, 2 to 3 lines each. Claude Code keeps this updated.
 - `docs/VERIFY.md`: step by step verification. Part 1 (free local checks) applies to shared code; parts 2 and 3 are GCP only.
 
 ## datasets/
-- `datasets/README.md`: the workload datasets (ShareGPT v3, Azure LLM Inference Trace 2024, LMSYS-Chat-1M): source, licence, checksum, status, what each field means, and how to rebuild.
 - `datasets/prepare_sharegpt.py`: downloads the raw ShareGPT v3 file to `datasets/raw/` (git ignored), checks its SHA-256, and writes the first user prompt and first reply length of each conversation, in Qwen2.5 tokens, with vLLM's benchmark filters.
 - `datasets/sharegpt/sharegpt_v3_first_turns.jsonl.gz`: the prepared ShareGPT file, 52,129 real prompts with `prompt_tokens` and `output_tokens`. Made by the script above; do not edit by hand.
 

@@ -133,6 +133,9 @@ each run's `meta.json`. The 1.1 GB source file is not committed; only the small 
 > The data in `research_direction/datasets/` (`traces.db`, `azure_trace_sample.json`) is **generated**
 > by `download_traces.py` to look like this trace. It is not the Azure data and must not be reported as such.
 
+### ShareGPT v3 (downloaded and prepared)
+Real ChatGPT conversations (`datasets/sharegpt/sharegpt_v3_first_turns.jsonl.gz`, 52,129 kept first-turn requests, Apache-2.0) filtered like vLLM's `benchmark_serving.py`: median prompt 28 tokens, median answer 251 tokens (decode-heavy, complementing Azure's prefill-heavy trace). Rebuild with `pip install tokenizers && python3 datasets/prepare_sharegpt.py`.
+
 ---
 
 ## 5. Running on NYU HPC
@@ -187,7 +190,7 @@ To try the charts without real runs: `python3 analysis/make_synthetic.py`, then
 | `docs/RUN_ON_NYU_HPC.md` | Complete NYU HPC Burst runbook, step by step |
 | `config/relay.env.example` | Every setting; copy to `config/relay.env` (never committed) |
 | `hpc/` | Slurm jobs: `vllm_replica.sbatch` (one GPU replica), `router.py`, `autoscaler.py`, `control.sbatch` (one run), `run_study.sh`, `run_ab_once.sh`, `download_model.sh` |
-| `datasets/` | Workload datasets: ShareGPT v3 prompts (prepared), Azure trace (next), see [`datasets/README.md`](datasets/README.md) |
+| `datasets/` | Workload datasets: ShareGPT v3 prompts (`sharegpt/sharegpt_v3_first_turns.jsonl.gz`), `prepare_sharegpt.py`, Azure trace (next) |
 | `loadtest/` | `locustfile.py` (traffic shapes), `prompts.json`, `mock_server.py` (fake vLLM for testing), `smoke_test.py` |
 | `analysis/` | Metric definitions, cold start breakdown, charts, notebook |
 | `results/` | One folder per run, committed |
@@ -207,7 +210,7 @@ experiment to NYU HPC. The manifests and scripts are kept in `k8s/`, `scripts/gc
 guide in [`docs/RUN_ON_GCP.md`](docs/RUN_ON_GCP.md). They have not run on a real cluster.
 
 ### TAP-Scale research extension
-[`research_direction/`](research_direction/README.md) proposes a third autoscaler that scales on how full
+`research_direction/` proposes a third autoscaler (`TAPScaleController`) that scales on how full
 vLLM's GPU memory cache is and predicts demand ahead of the GPU start-up delay. Its current results come from
-a simulator running on generated traffic, not from real GPUs or the Azure data. In the report it is future work,
+a discrete-event simulator running on generated traffic (`traces.db`), not from real GPUs or the Azure data. In the report it is future work,
 unless it is built as an optional Strategy C on HPC after the main study.
