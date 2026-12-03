@@ -1,0 +1,51 @@
+{
+  "source": {
+    "dataset": "Azure LLM Inference Trace 2024 (DynamoLLM, HPCA 2025)",
+    "trace": "code",
+    "url": "https://github.com/Azure/AzurePublicDataset/releases/download/dataset-llm-2024/AzureLLMInferenceTrace_code_1week.csv",
+    "file": "AzureLLMInferenceTrace_code_1week.csv",
+    "sha256": "71de5c55cbc35f8f1ed0b6b7806b4cd1e9764b0058469725a6aac98023a1448f",
+    "license": "CC-BY"
+  },
+  "settings": {
+    "start": "2024-05-15T00:00:00+00:00",
+    "window_hours": 24.0,
+    "duration_s": 720.0,
+    "squeeze_factor": 120.0,
+    "mean_rps_target": 20.0,
+    "keep_share": 0.0045120302005221425,
+    "max_len": 8192,
+    "seed": 0,
+    "prompt_text": "slices of datasets/sharegpt/sharegpt_v3_first_turns.jsonl.gz, Qwen2.5 tokens",
+    "endpoint": "/v1/completions, raw prompt, max_tokens=generated_tokens, ignore_eos=true"
+  },
+  "counts": {
+    "requests_in_window": 3191468,
+    "sampled": 14397,
+    "dropped_too_long": 2,
+    "kept": 14395,
+    "prompt_length_exact": 14395,
+    "prompt_length_off": 0
+  },
+  "replay_rps_per_30s": {
+    "min": 3.8,
+    "max": 46.266666666666666,
+    "mean": 19.99
+  },
+  "context_tokens": {
+    "p10": 339,
+    "p50": 1981,
+    "p90": 6464,
+    "p99": 7685,
+    "max": 7691,
+    "mean": 2557.4
+  },
+  "generated_tokens": {
+    "p10": 1,
+    "p50": 8,
+    "p90": 43,
+    "p99": 268,
+    "max": 2644,
+    "mean": 22.2
+  }
+}

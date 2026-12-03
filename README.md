@@ -40,7 +40,8 @@ Last updated Dec 3, 2026.
 | Traffic settings | **Open:** `loadtest/locustfile.py` uses a 120 user spike and 512 output tokens; the spec in `CLAUDE.md` says 60 users and 128 tokens. Team to decide, then make both match |
 | Calibration of thresholds | To do, before the main study |
 | Main study (18 runs) | To do |
-| Azure trace replay (section 4) | Planned, not built yet |
+| Azure trace replay files | Prepared: conversation and coding, May 15 squeezed into 720 s (`datasets/azure/`) |
+| Azure replay in the load test | Not built yet: needs a traffic shape that sends requests at their trace times |
 | ShareGPT v3 prompts | Downloaded and prepared: 52,129 real prompts in `datasets/sharegpt/` |
 | Analysis and charts | Built (`analysis/`), tested on synthetic data |
 | GCP version | Tried, not used for results (section 8) |
@@ -117,7 +118,10 @@ Measured by us on Dec 3, 2026 from the full file (1.1 GB):
 Real requests are mostly **long prompts with short answers**, unlike our fixed 128 token test requests,
 and real traffic changes **slowly** over the day. Both are reasons to test on it next to the spike pattern.
 
-### How we will replay it (planned)
+Prepared replay files and how they were made: [`datasets/README.md`](datasets/README.md#azure-llm-inference-trace-2024).
+The coding trace changes 12× over the squeezed day (4 to 46 requests per second), the conversation trace only 2×.
+
+### How we will replay it
 1. **Shorter and smaller:** a full day of traffic squeezed into about 12 minutes, keeping a random share of requests
    so the busiest part needs about 3 replicas. Arrival order, the daily shape and every token length stay real.
 2. **Exact prompt lengths without the text:** vLLM's `/v1/completions` accepts a prompt as a list of token IDs,
@@ -187,7 +191,7 @@ To try the charts without real runs: `python3 analysis/make_synthetic.py`, then
 | `docs/RUN_ON_NYU_HPC.md` | Complete NYU HPC Burst runbook, step by step |
 | `config/relay.env.example` | Every setting; copy to `config/relay.env` (never committed) |
 | `hpc/` | Slurm jobs: `vllm_replica.sbatch` (one GPU replica), `router.py`, `autoscaler.py`, `control.sbatch` (one run), `run_study.sh`, `run_ab_once.sh`, `download_model.sh` |
-| `datasets/` | Workload datasets: ShareGPT v3 prompts (prepared), Azure trace (next), see [`datasets/README.md`](datasets/README.md) |
+| `datasets/` | Workload datasets: ShareGPT v3 prompts and Azure trace replay files (prepared), see [`datasets/README.md`](datasets/README.md) |
 | `loadtest/` | `locustfile.py` (traffic shapes), `prompts.json`, `mock_server.py` (fake vLLM for testing), `smoke_test.py` |
 | `analysis/` | Metric definitions, cold start breakdown, charts, notebook |
 | `results/` | One folder per run, committed |
