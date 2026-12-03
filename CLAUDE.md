@@ -37,6 +37,7 @@ k8s/                      GKE manifests
 scripts/gcp/              GCP and GKE scripts
 hpc/                      Slurm scripts, router, autoscaler for Torch
 loadtest/                 locustfile.py, prompts.json, shapes
+datasets/                 workload datasets: prepared files committed, raw downloads in datasets/raw/ (ignored)
 analysis/                 notebook and chart scripts
 monitoring/               Grafana dashboard JSON
 results/                  one folder per run, committed
