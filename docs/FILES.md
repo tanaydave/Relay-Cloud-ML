@@ -19,6 +19,8 @@ Every file, 2 to 3 lines each. Claude Code keeps this updated.
 - `datasets/prepare_sharegpt.py`: downloads the raw ShareGPT v3 file to `datasets/raw/` (git ignored), checks its SHA-256, and writes the first user prompt and first reply length of each conversation, in Qwen2.5 tokens, with vLLM's benchmark filters.
 - `datasets/prepare_azure.py`: makes a replay file from the Azure LLM Inference Trace 2024: one window (default May 15, 2024), squeezed in time, randomly thinned to a target rate, each prompt built from ShareGPT text to the exact trace length. Writes a `.jsonl.gz` and a `.json` with every setting and statistic.
 - `datasets/azure/azure_{conv,code}_20240515_24h_in_720s_20rps.jsonl.gz` and `.json`: the two prepared replay files, about 14,400 requests each over 720 s. Made by the script above; rebuild with a new `--mean-rps` after calibration.
+- `datasets/raw_parts/`: the three full raw downloads (Azure conversation and coding traces, ShareGPT v3), gzip compressed and split into pieces of at most 95 MiB because GitHub refuses files over 100 MB. `SHA256SUMS` holds the checksum of each original file.
+- `datasets/join_raw.sh`: joins and unzips the pieces in `datasets/raw_parts/` into `datasets/raw/` and checks every file against `SHA256SUMS`. Skips files that are already there and correct.
 - `datasets/sharegpt/sharegpt_v3_first_turns.jsonl.gz`: the prepared ShareGPT file, 52,129 real prompts with `prompt_tokens` and `output_tokens`. Made by the script above; do not edit by hand.
 
 ## Analysis (shared by both platforms)

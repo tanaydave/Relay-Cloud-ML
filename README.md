@@ -147,6 +147,17 @@ Real ChatGPT conversations (`datasets/sharegpt/sharegpt_v3_first_turns.jsonl.gz`
 
 ---
 
+### Full raw downloads (`datasets/raw_parts/`)
+The three original files are also in the repo, gzip compressed and split into pieces under GitHub's 100 MB limit
+(7 pieces, 521 MB). Rebuild them in `datasets/raw/` with `bash datasets/join_raw.sh`; it checks every file against
+`datasets/raw_parts/SHA256SUMS`.
+
+| File | Size | Pieces |
+| --- | --- | --- |
+| `AzureLLMInferenceTrace_conv_1week.csv` | 1.1 GB, 27.3 million requests | 3 |
+| `AzureLLMInferenceTrace_code_1week.csv` | 692 MB, 16.8 million requests | 2 |
+| `ShareGPT_V3_unfiltered_cleaned_split.json` | 673 MB, 94,145 conversations | 2 |
+
 ## 5. Running on NYU HPC
 
 Full step-by-step guide: **[`docs/RUN_ON_NYU_HPC.md`](docs/RUN_ON_NYU_HPC.md)**. The short version:
@@ -199,7 +210,7 @@ To try the charts without real runs: `python3 analysis/make_synthetic.py`, then
 | `docs/RUN_ON_NYU_HPC.md` | Complete NYU HPC Burst runbook, step by step |
 | `config/relay.env.example` | Every setting; copy to `config/relay.env` (never committed) |
 | `hpc/` | Slurm jobs: `vllm_replica.sbatch` (one GPU replica), `router.py`, `autoscaler.py`, `control.sbatch` (one run), `run_study.sh`, `run_ab_once.sh`, `download_model.sh` |
-| `datasets/` | Workload datasets: ShareGPT v3 prompts and Azure trace replay files (`prepare_sharegpt.py`, `prepare_azure.py`) |
+| `datasets/` | Workload datasets: ShareGPT v3 prompts and Azure trace replay files (`prepare_sharegpt.py`, `prepare_azure.py`); full raw downloads in `raw_parts/`, rebuilt by `join_raw.sh` |
 | `loadtest/` | `locustfile.py` (traffic shapes), `prompts.json`, `mock_server.py` (fake vLLM for testing), `smoke_test.py` |
 | `analysis/` | Metric definitions, cold start breakdown, charts, notebook |
 | `results/` | One folder per run, committed |
