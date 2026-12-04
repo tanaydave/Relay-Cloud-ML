@@ -28,7 +28,7 @@ def log_event(event_type: str, job_id: str, detail: str = ""):
 
 
 def submit_replica() -> Optional[str]:
-    cmd = ["sbatch", "hpc/vllm_replica.sbatch"]
+    cmd = ["sbatch", "--export=ALL", "hpc/vllm_replica.sbatch"]
     try:
         res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
         # Parse: Submitted batch job 123456

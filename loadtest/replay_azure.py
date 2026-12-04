@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay a prepared Azure LLM Inference Trace 2024 (.jsonl.gz) against an OpenAI /v1/completions endpoint.
+"""Replay prepared Azure 2024 or ShareGPT v3 traces (.jsonl.gz) against an OpenAI /v1/completions endpoint.
 
 Writes RESULTS_DIR/requests.csv with columns: start, ttft_s, latency_s, ok
 """
@@ -11,6 +11,7 @@ import csv
 import gzip
 import json
 import os
+import random
 import time
 from pathlib import Path
 from typing import Any, Dict, List
@@ -21,7 +22,34 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 TRACE_FILES = {
     "azure_conv": REPO_ROOT / "datasets" / "azure" / "azure_conv_20240515_24h_in_720s_20rps.jsonl.gz",
     "azure_code": REPO_ROOT / "datasets" / "azure" / "azure_code_20240515_24h_in_720s_20rps.jsonl.gz",
+    "sharegpt": REPO_ROOT / "datasets" / "sharegpt" / "sharegpt_v3_first_turns.jsonl.gz",
 }
+
+
+def build_sharegpt_schedule(
+    raw_items: List[Dict[str, Any]],
+    duration_s: float = 720.0,
+    base_rps: float = 12.0,
+    peak_rps: float = 36.0,
+    seed: int = 42,
+) -> List[Dict[str, Any]]:
+    """Assign realistic Poisson arrival offsets (s) to ShareGPT prompts with a mid-run surge."""
+    rng = random.Random(seed)
+    scheduled: List[Dict[str, Any]] = []
+    t = 0.0
+    while t < duration_s:
+        # Surge in [120s, 420s] to exercise cluster autoscaling under decode-heavy ShareGPT traffic
+        rps = peak_rps if 120.0 <= t <= 420.0 else base_rps
+        t += rng.expovariate(rps)
+        if t >= duration_s:
+            break
+        item = rng.choice(raw_items)
+        scheduled.append({
+            "offset_s": round(t, 4),
+            "prompt": item["prompt"],
+            "generated_tokens": int(item["output_tokens"]),
+        })
+    return scheduled
 
 
 async def send_one(
@@ -73,9 +101,14 @@ async def send_one(
     })
 
 
-async def run_replay(trace_path: Path, host: str, model_id: str, results_dir: Path) -> None:
+async def run_replay(trace_name: str, trace_path: Path, host: str, model_id: str, results_dir: Path) -> None:
     with gzip.open(trace_path, "rt", encoding="utf-8") as f:
-        trace_requests = [json.loads(line) for line in f if line.strip()]
+        raw_items = [json.loads(line) for line in f if line.strip()]
+
+    if trace_name == "sharegpt" or "offset_s" not in raw_items[0]:
+        trace_requests = build_sharegpt_schedule(raw_items)
+    else:
+        trace_requests = raw_items
 
     print(f"[Replay] Loaded {len(trace_requests)} requests from {trace_path.name}")
     url = f"{host.rstrip('/')}/v1/completions"
@@ -103,8 +136,8 @@ async def run_replay(trace_path: Path, host: str, model_id: str, results_dir: Pa
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Replay Azure LLM Inference Trace 2024 against vLLM")
-    parser.add_argument("--trace", choices=list(TRACE_FILES.keys()), default="azure_conv", help="Prepared Azure trace name")
+    parser = argparse.ArgumentParser(description="Replay Azure 2024 or ShareGPT v3 traces against vLLM")
+    parser.add_argument("--trace", choices=list(TRACE_FILES.keys()), default="sharegpt", help="Prepared trace name")
     parser.add_argument("--trace-file", type=Path, default=None, help="Optional custom .jsonl.gz trace path")
     parser.add_argument("--host", type=str, default="http://127.0.0.1:8000", help="Target router or vLLM URL")
     parser.add_argument("--model-id", type=str, default=os.environ.get("MODEL_ID", "Qwen/Qwen2.5-1.5B-Instruct"))
@@ -115,7 +148,7 @@ def main() -> None:
     if not trace_path.exists():
         raise FileNotFoundError(f"Trace file not found: {trace_path}")
 
-    asyncio.run(run_replay(trace_path, args.host, args.model_id, args.results_dir))
+    asyncio.run(run_replay(args.trace, trace_path, args.host, args.model_id, args.results_dir))
 
 
 if __name__ == "__main__":

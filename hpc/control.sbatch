@@ -73,7 +73,7 @@ trap cleanup EXIT
 
 # 2. Start initial baseline replica (1 GPU)
 echo "[Control] Submitting initial baseline replica..."
-sbatch hpc/vllm_replica.sbatch
+sbatch --export=ALL hpc/vllm_replica.sbatch
 
 # Wait for 1 healthy replica in router
 echo "[Control] Waiting for 1 replica to be healthy in router..."
@@ -102,7 +102,7 @@ export RESULTS_DIR="$RESULTS_DIR"
 export SHAPE="$PATTERN"
 export MODEL_ID="$MODEL_ID"
 
-if [ "$PATTERN" == "azure_conv" ] || [ "$PATTERN" == "azure_code" ]; then
+if [ "$PATTERN" == "azure_conv" ] || [ "$PATTERN" == "azure_code" ] || [ "$PATTERN" == "sharegpt" ]; then
   python3 -u loadtest/replay_azure.py \
     --trace "$PATTERN" \
     --host "http://127.0.0.1:${ROUTER_PORT}" \

@@ -69,6 +69,14 @@ elif [ "$STUDY" == "azure" ]; then
     done
   done
 
+elif [ "$STUDY" == "sharegpt" ]; then
+  # 3-strategy comparison (a, b, c) on ShareGPT v3 prompts
+  for rep in $(seq 1 "${REPEATS:-1}"); do
+    run_one "a" "sharegpt" "$rep"
+    run_one "b" "sharegpt" "$rep"
+    run_one "c" "sharegpt" "$rep"
+  done
+
 elif [ "$STUDY" == "sweep" ]; then
   # Threshold sweep: strategy b, spike, thresholds 2, 5, 10, 2 repeats each
   for rep in 1 2; do

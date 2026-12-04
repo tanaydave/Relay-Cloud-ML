@@ -116,8 +116,8 @@ Make sure your venv is active (`source /scratch/$USER/relay_env/bin/activate`) a
 
 ### Single Run
 ```bash
-# Syntax: sbatch --export=ALL hpc/control.sbatch <study> <strategy: a|b|c> <pattern: steady|ramp|spike|azure_conv|azure_code> <repeat> [threshold]
-sbatch --export=ALL hpc/control.sbatch main b spike 1
+# Syntax: sbatch --export=ALL hpc/control.sbatch <study> <strategy: a|b|c> <pattern: sharegpt|azure_conv|azure_code|steady|ramp|spike> <repeat> [threshold]
+sbatch --export=ALL hpc/control.sbatch sharegpt b sharegpt 1
 sbatch --export=ALL hpc/control.sbatch azure c azure_conv 1
 ```
 Monitor live:
@@ -134,11 +134,14 @@ bash hpc/run_ab_once.sh
 
 ### Full Studies
 ```bash
-# Main study: 18 runs (strategies a & b × steady, ramp, spike × 3 repeats)
-nohup bash hpc/run_study.sh main > logs/study_main.log 2>&1 &
+# 3-strategy comparison on ShareGPT v3 (a, b, c)
+nohup bash hpc/run_study.sh sharegpt > logs/study_sharegpt.log 2>&1 &
 
 # 3-strategy comparison on real Azure LLM Inference Traces (conv & code × a, b, c)
 nohup bash hpc/run_study.sh azure > logs/study_azure.log 2>&1 &
+
+# Main study: 18 runs (strategies a & b × steady, ramp, spike × 3 repeats)
+nohup bash hpc/run_study.sh main > logs/study_main.log 2>&1 &
 
 # 3-strategy comparison across synthetic shapes (steady, ramp, spike × a, b, c)
 nohup bash hpc/run_study.sh main3 > logs/study_main3.log 2>&1 &
