@@ -29,8 +29,8 @@ TRACE_FILES = {
 def build_sharegpt_schedule(
     raw_items: List[Dict[str, Any]],
     duration_s: float = 720.0,
-    base_rps: float = 40.0,
-    peak_rps: float = 250.0,
+    base_rps: float = 15.0,
+    peak_rps: float = 60.0,
     seed: int = 42,
 ) -> List[Dict[str, Any]]:
     """Assign realistic Poisson arrival offsets (s) to ShareGPT prompts with a mid-run surge."""

@@ -100,7 +100,8 @@ async def proxy_handler(request: web.Request):
 
 
 async def on_startup(app: web.Application):
-    app["client_session"] = aiohttp.ClientSession()
+    connector = aiohttp.TCPConnector(limit=0)
+    app["client_session"] = aiohttp.ClientSession(connector=connector)
     app["checker_task"] = asyncio.create_task(health_check_loop())
 
 
