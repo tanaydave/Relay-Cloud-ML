@@ -1,0 +1,12 @@
+{
+  "platform": "nyu_hpc_burst",
+  "study": "sharegpt",
+  "strategy": "a",
+  "pattern": "sharegpt",
+  "repeat": 1,
+  "threshold": "",
+  "model_id": "Qwen/Qwen2.5-7B-Instruct",
+  "start_time": "2026-12-04T02:11:12+00:00",
+  "end_time": "2026-12-04T02:29:17+00:00",
+  "git_commit": "d9dd7338c07acc63a5aed6f73214b1164cd7a49f"
+}
