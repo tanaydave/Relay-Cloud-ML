@@ -247,9 +247,11 @@ def main():
                 desired_replicas = max(min_replicas, min(desired_replicas, max_replicas))
 
         elif args.strategy == "c":
-            # TAP-Scale: KV-cache saturation Omega(t) + EWMA lead-velocity projection over T_cold
+            # TAP-Scale: universal saturation Omega(t) = VRAM KV-cache + batch-slot backlog, projected over T_cold
             if num_ready > 0:
-                omega = metrics["kv_cache_perc"] / num_ready
+                vram_sat = metrics["kv_cache_perc"] / num_ready
+                slot_backlog = metrics["waiting"] / (num_ready * 256.0)
+                omega = vram_sat + slot_backlog
                 instant_vel = (omega - prev_omega) / dt
                 velocity_ewma = (ewma_alpha * instant_vel) + ((1.0 - ewma_alpha) * velocity_ewma)
                 projected_omega = omega + (velocity_ewma * t_cold_s)
