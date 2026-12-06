@@ -46,6 +46,13 @@ Last updated Dec 3, 2026.
 | Analysis and charts | Built (`analysis/`), tested on synthetic data |
 | GCP version | Tried, not used for results (section 8) |
 
+### Pending Tasks & Sensitivity Studies
+1. **Finish 3-strategy ShareGPT v3 runs (`a`, `b`, `c`):** `bash hpc/run_study.sh sharegpt` (currently running on `Qwen/Qwen2.5-7B-Instruct`, `MAX_REPLICAS=5`).
+2. **Run 3-strategy Azure 2024 trace runs (`azure_conv`, `azure_code`):** `bash hpc/run_study.sh azure`.
+3. **SLO TTFT Sensitivity Study (`{1s, 2s, 5s, 10s}`):** Post-process `requests.csv` across runs to compare SLO violation rates under tighter vs. relaxed TTFT targets (no extra GPU runs needed).
+4. **Queue Threshold Sweep (`{2, 5, 10, 50}`):** Test Strategy B sensitivity to `QUEUE_THRESHOLD` (`sbatch --export=ALL hpc/control.sbatch sweep b sharegpt 1 <threshold>`).
+5. **Run Analysis & Cold-Start Breakdown:** `python3 analysis/coldstart.py --platform hpc` and `python3 analysis/make_charts.py --platform hpc`.
+
 ---
 
 ## 2. How we work together
