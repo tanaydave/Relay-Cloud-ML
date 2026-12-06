@@ -3,15 +3,13 @@ import asyncio
 import glob
 import os
 import sys
-from typing import Dict, List
+from typing import List
 import aiohttp
 from aiohttp import web
 
 healthy_replicas: List[str] = []
-active_requests: Dict[str, int] = {}
 replica_index = 0
 registry_dir = ""
-routing_policy = "rr"
 
 
 async def health_check_loop():
@@ -47,28 +45,18 @@ async def health_check_loop():
 async def router_status(request: web.Request):
     return web.json_response({
         "healthy_replicas": healthy_replicas,
-        "count": len(healthy_replicas),
-        "routing": routing_policy,
-        "active_requests": {ep: active_requests.get(ep, 0) for ep in healthy_replicas},
+        "count": len(healthy_replicas)
     })
 
 
-def pick_endpoint() -> str:
-    global replica_index
-    if routing_policy == "jsq":
-        # Join-Shortest-Queue: route to healthy replica with fewest in-flight requests
-        return min(healthy_replicas, key=lambda ep: active_requests.get(ep, 0))
-    endpoint = healthy_replicas[replica_index % len(healthy_replicas)]
-    replica_index += 1
-    return endpoint
-
-
 async def proxy_handler(request: web.Request):
+    global replica_index
     if not healthy_replicas:
         return web.Response(status=503, text="No healthy vLLM replicas available")
 
-    endpoint = pick_endpoint()
-    active_requests[endpoint] = active_requests.get(endpoint, 0) + 1
+    # Round-robin
+    endpoint = healthy_replicas[replica_index % len(healthy_replicas)]
+    replica_index += 1
 
     target_url = f"http://{endpoint}{request.rel_url}"
 
@@ -109,8 +97,6 @@ async def proxy_handler(request: web.Request):
         return response
     except Exception as e:
         return web.Response(status=502, text=f"Bad Gateway: {str(e)}")
-    finally:
-        active_requests[endpoint] = max(active_requests.get(endpoint, 1) - 1, 0)
 
 
 async def on_startup(app: web.Application):
@@ -125,20 +111,18 @@ async def on_cleanup(app: web.Application):
 
 
 def main():
-    global registry_dir, routing_policy
-    parser = argparse.ArgumentParser(description="Relay HPC Reverse Proxy Router")
+    global registry_dir
+    parser = argparse.ArgumentParser(description="Relay HPC Round-Robin Router")
     parser.add_argument("--port", type=int, default=8000, help="Router listen port")
     parser.add_argument("--registry", type=str, default=None, help="Registry directory path")
-    parser.add_argument("--routing", choices=["rr", "jsq"], default=os.environ.get("ROUTER_POLICY", "rr"), help="Routing policy: rr or jsq")
     args = parser.parse_args()
-    routing_policy = args.routing
 
     netid = os.environ.get("NETID", os.environ.get("USER", "mp7264"))
     registry_dir = args.registry or os.environ.get(
         "RELAY_SCRATCH", f"/scratch/{netid}/relay"
     ) + "/registry"
 
-    print(f"[Router] Starting on port {args.port}, policy={routing_policy}, watching registry: {registry_dir}")
+    print(f"[Router] Starting on port {args.port}, watching registry: {registry_dir}")
     os.makedirs(registry_dir, exist_ok=True)
 
     app = web.Application()
