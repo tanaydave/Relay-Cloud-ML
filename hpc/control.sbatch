@@ -10,7 +10,7 @@
 #SBATCH --job-name=relay-ctrl
 #SBATCH --account=csci_ga_3033_085-2026fa
 #SBATCH --partition=n2c48m24
-#SBATCH --cpus-per-task=4
+#SBATCH --cpus-per-task=2
 #SBATCH --mem=16GB
 #SBATCH --time=01:30:00
 #SBATCH --output=logs/control-%j.out
@@ -55,6 +55,13 @@ echo "=========================================================="
 ROUTER_PORT=$((15000 + RANDOM % 10000))
 REGISTRY="${RELAY_SCRATCH}/registry"
 mkdir -p "$REGISTRY"
+# Runs submitted as a chain start right after the previous one: wait until its replicas are gone,
+# then empty the registry so the router never sees a replica from the previous run.
+for _ in $(seq 1 60); do
+  squeue -h -u "$USER" -n relay-vllm 2>/dev/null | grep -q . || break
+  echo "[Control] Waiting for replicas of the previous run to stop..."; sleep 5
+done
+find "$REGISTRY" -mindepth 1 -maxdepth 1 -type f -delete
 
 # Ensure environment has locust, aiohttp, requests
 module load python/3.11 2>/dev/null || true
@@ -70,7 +77,7 @@ cleanup() {
   kill -9 "$ROUTER_PID" 2>/dev/null || true
   kill -9 "${AUTOSCALER_PID:-}" 2>/dev/null || true
   scancel -u "$USER" -n relay-vllm 2>/dev/null || true
-  rm -f "${REGISTRY}/*" 2>/dev/null || true
+  find "$REGISTRY" -mindepth 1 -maxdepth 1 -type f -delete 2>/dev/null || true
   echo "[Control] Cleanup complete."
 }
 trap cleanup EXIT

@@ -156,8 +156,11 @@ Results are saved under `results/hpc/<study>/<strategy>_<pattern>_r<repeat>/` wi
 `hpc/router.py` has two modes. `rr` (default) sends requests to replicas in turn. `jsq` (join the shortest queue) sends each request to the replica with the fewest requests in flight from the router (running plus waiting), counted in the router so it is exact at every request. A replica that has just started has none in flight, so it takes new requests at once instead of only every third one.
 
 ```bash
-# Strategy C, round robin vs JSQ, on ShareGPT and both Azure traces: 6 runs, about 2 hours
-nohup bash hpc/run_study.sh jsq > logs/study_jsq.log 2>&1 &
+# Strategy C, round robin vs JSQ, on ShareGPT and both Azure traces: 6 runs, about 2 hours.
+# CHAIN=1 submits all runs at once; Slurm starts each after the previous ends (--dependency=singleton),
+# so no idle runner process is needed (Burst cancels jobs with low CPU use) and you can log off.
+CHAIN=1 bash hpc/run_study.sh jsq
+squeue -u $USER        # one relay-ctrl running, the rest pending with reason (Dependency)
 
 # One JSQ run (any study, strategy and pattern): set ROUTING in the environment
 ROUTING=jsq sbatch --export=ALL hpc/control.sbatch jsq c azure_conv 1

@@ -3,6 +3,8 @@
 # Usage:
 #   bash hpc/run_study.sh <main|main3|azure|sharegpt|jsq|sweep|warm> [repeats]
 #   ROUTING=jsq bash hpc/run_study.sh azure   # any study with the join-the-shortest-queue router
+#   CHAIN=1 bash hpc/run_study.sh jsq         # submit every run at once; Slurm runs them one after another
+#                                             # (--dependency=singleton), so you can log off. Watch: squeue -u $USER
 #
 set -euo pipefail
 source config/relay.env
@@ -30,6 +32,13 @@ run_one() {
 
   if [ -f "${target_dir}/requests.csv" ]; then
     echo "[Skip] Run ${strat}_${pat}_r${rep} already completed in ${target_dir}"
+    return 0
+  fi
+
+  if [ "${CHAIN:-0}" = "1" ]; then
+    # Slurm runs jobs named relay-ctrl one at a time (singleton), so nothing has to wait and poll.
+    local chained=$(ROUTING="${ROUTING:-rr}" sbatch --parsable --export=ALL --dependency=singleton hpc/control.sbatch "$STUDY" "$strat" "$pat" "$rep" "$thresh")
+    echo ">>> Chained job ${chained}: ${target_dir}"
     return 0
   fi
 
