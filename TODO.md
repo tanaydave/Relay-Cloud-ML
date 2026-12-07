@@ -13,7 +13,11 @@
   ```
 
 ## 2. Router & Sensitivity Extensions
-- [ ] **Queue-Aware Routing (`Join-Shortest-Queue` / `--routing jsq`):** Update `hpc/router.py` to route new requests to the healthy replica with the fewest active/waiting requests instead of round-robin.
+- [x] **Queue-Aware Routing code (`--routing jsq`):** `hpc/router.py` sends each request to the healthy replica with the fewest requests in flight; `ROUTING=jsq` selects it in `control.sbatch` and `run_study.sh`.
+- [ ] **Queue-Aware Routing runs (Strategy C, round robin vs JSQ, ShareGPT + both Azure traces):**
+  ```bash
+  nohup bash hpc/run_study.sh jsq > logs/study_jsq.log 2>&1 &
+  ```
 - [ ] **SLO TTFT Sensitivity Study (`{1s, 2s, 5s, 10s, 30s, 60s, 120s}`):** Post-process `requests.csv` across runs (no extra GPU hours needed).
 
 ## 3. Analysis, Presentation (Dec 10), & Report (Dec 18)

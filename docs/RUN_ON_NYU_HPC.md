@@ -152,6 +152,21 @@ bash hpc/run_study.sh sweep
 
 Results are saved under `results/hpc/<study>/<strategy>_<pattern>_r<repeat>/` with `meta.json`, `requests.csv`, `timeseries.csv`, and `events.json`.
 
+### Queue-Aware Routing (JSQ)
+`hpc/router.py` has two modes. `rr` (default) sends requests to replicas in turn. `jsq` (join the shortest queue) sends each request to the replica with the fewest requests in flight from the router (running plus waiting), counted in the router so it is exact at every request. A replica that has just started has none in flight, so it takes new requests at once instead of only every third one.
+
+```bash
+# Strategy C, round robin vs JSQ, on ShareGPT and both Azure traces: 6 runs, about 2 hours
+nohup bash hpc/run_study.sh jsq > logs/study_jsq.log 2>&1 &
+
+# One JSQ run (any study, strategy and pattern): set ROUTING in the environment
+ROUTING=jsq sbatch --export=ALL hpc/control.sbatch jsq c azure_conv 1
+
+# While it runs, see the mode and the requests in flight per replica (port is in the control log)
+grep 'Starting router on port' $(ls -t logs/control-*.out | head -n 1)
+```
+JSQ runs get `_jsq` at the end of their folder name, for example `results/hpc/jsq/c_azure_conv_r1_jsq/`, and `meta.json` holds `"routing": "jsq"`.
+
 ---
 
 ## 6. Emergency Cleanup

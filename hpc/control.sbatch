@@ -28,6 +28,7 @@ STRATEGY="${2:-b}"
 PATTERN="${3:-spike}"
 REPEAT="${4:-1}"
 THRESHOLD="${5:-}"
+ROUTING="${ROUTING:-rr}"   # router mode: rr (round robin) or jsq (join the shortest queue); set with ROUTING=jsq sbatch ...
 
 TIMESTAMP_START=$(date -Is)
 COMMIT_HASH=$(git rev-parse HEAD 2>/dev/null || echo "unknown")
@@ -35,6 +36,9 @@ COMMIT_HASH=$(git rev-parse HEAD 2>/dev/null || echo "unknown")
 RESULTS_DIR="results/hpc/${STUDY}/${STRATEGY}_${PATTERN}_r${REPEAT}"
 if [ -n "$THRESHOLD" ]; then
   RESULTS_DIR="${RESULTS_DIR}_t${THRESHOLD}"
+fi
+if [ "$ROUTING" != "rr" ]; then
+  RESULTS_DIR="${RESULTS_DIR}_${ROUTING}"
 fi
 mkdir -p "$RESULTS_DIR" logs
 
@@ -57,7 +61,7 @@ module load python/3.11 2>/dev/null || true
 
 # 1. Start Router in background
 echo "[Control] Starting router on port $ROUTER_PORT..."
-python3 hpc/router.py --port "$ROUTER_PORT" --registry "$REGISTRY" > "logs/router-${SLURM_JOB_ID}.log" 2>&1 &
+python3 hpc/router.py --port "$ROUTER_PORT" --registry "$REGISTRY" --routing "$ROUTING" > "logs/router-${SLURM_JOB_ID}.log" 2>&1 &
 ROUTER_PID=$!
 
 # Cleanup trap
@@ -132,6 +136,8 @@ meta = {
     'pattern': '${PATTERN}',
     'repeat': int('${REPEAT}'),
     'threshold': '${THRESHOLD}',
+    'routing': '${ROUTING}',
+    'variant': '' if '${ROUTING}' == 'rr' else '${ROUTING}',
     'model_id': '${MODEL_ID}',
     'start_time': '${TIMESTAMP_START}',
     'end_time': '${TIMESTAMP_END}',

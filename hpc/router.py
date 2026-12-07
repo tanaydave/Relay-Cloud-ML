@@ -1,15 +1,44 @@
+"""Relay HPC router: one address for the load generator, spread over the healthy vLLM replicas.
+
+    python3 hpc/router.py --port 8000 --registry /scratch/$USER/relay/registry [--routing rr|jsq]
+
+Replicas register by writing host:port to a file in --registry; every 5 s the router reads it and keeps
+the replicas that answer /health.
+Routing:
+  rr   round robin (default): replicas take turns, whatever their load.
+  jsq  join the shortest queue: each request goes to the replica with the fewest requests in flight
+       from this router (sent and not yet finished, so both running and waiting in vLLM). Ties go round
+       robin. Counted in the router, so the count is exact at every request, with no 15 s metrics delay.
+       A replica that just started has 0 in flight, so it takes new requests until it catches up.
+GET /router/status shows the routing mode, the healthy replicas and the requests in flight on each.
+"""
 import argparse
 import asyncio
 import glob
 import os
-import sys
-from typing import List
+from collections import defaultdict
+from typing import DefaultDict, List
 import aiohttp
 from aiohttp import web
 
 healthy_replicas: List[str] = []
 replica_index = 0
 registry_dir = ""
+routing_mode = "rr"
+in_flight: DefaultDict[str, int] = defaultdict(int)  # endpoint -> requests sent and not finished
+
+
+def pick_replica() -> str:
+    """Choose the replica for the next request. Assumes healthy_replicas is not empty."""
+    global replica_index
+    n = len(healthy_replicas)
+    start = replica_index % n
+    replica_index += 1
+    if routing_mode == "rr":
+        return healthy_replicas[start]
+    # jsq: scan from the round robin position, so equal queues still take turns
+    order = [healthy_replicas[(start + i) % n] for i in range(n)]
+    return min(order, key=lambda ep: in_flight[ep])
 
 
 async def health_check_loop():
@@ -44,20 +73,27 @@ async def health_check_loop():
 
 async def router_status(request: web.Request):
     return web.json_response({
+        "routing": routing_mode,
         "healthy_replicas": healthy_replicas,
-        "count": len(healthy_replicas)
+        "count": len(healthy_replicas),
+        "in_flight": {ep: in_flight[ep] for ep in healthy_replicas},
     })
 
 
 async def proxy_handler(request: web.Request):
-    global replica_index
     if not healthy_replicas:
         return web.Response(status=503, text="No healthy vLLM replicas available")
 
-    # Round-robin
-    endpoint = healthy_replicas[replica_index % len(healthy_replicas)]
-    replica_index += 1
+    endpoint = pick_replica()
+    in_flight[endpoint] += 1
+    try:
+        return await forward(request, endpoint)
+    finally:
+        in_flight[endpoint] -= 1
 
+
+async def forward(request: web.Request, endpoint: str) -> web.StreamResponse:
+    """Send the request to one replica and stream its answer back."""
     target_url = f"http://{endpoint}{request.rel_url}"
 
     headers = dict(request.headers)
@@ -111,18 +147,21 @@ async def on_cleanup(app: web.Application):
 
 
 def main():
-    global registry_dir
-    parser = argparse.ArgumentParser(description="Relay HPC Round-Robin Router")
+    global registry_dir, routing_mode
+    parser = argparse.ArgumentParser(description="Relay HPC router (round robin or join the shortest queue)")
     parser.add_argument("--port", type=int, default=8000, help="Router listen port")
     parser.add_argument("--registry", type=str, default=None, help="Registry directory path")
+    parser.add_argument("--routing", choices=["rr", "jsq"], default=os.environ.get("ROUTING", "rr"),
+                        help="rr = round robin, jsq = join the shortest queue (default: $ROUTING or rr)")
     args = parser.parse_args()
+    routing_mode = args.routing
 
     netid = os.environ.get("NETID", os.environ.get("USER", "mp7264"))
     registry_dir = args.registry or os.environ.get(
         "RELAY_SCRATCH", f"/scratch/{netid}/relay"
     ) + "/registry"
 
-    print(f"[Router] Starting on port {args.port}, watching registry: {registry_dir}")
+    print(f"[Router] Starting on port {args.port}, routing={routing_mode}, watching registry: {registry_dir}")
     os.makedirs(registry_dir, exist_ok=True)
 
     app = web.Application()
