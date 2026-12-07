@@ -52,7 +52,7 @@ Last updated Dec 3, 2026.
 3. **SLO TTFT Sensitivity Study (`{1s, 2s, 5s, 10s}`):** Post-process `requests.csv` across runs to compare SLO violation rates under tighter vs. relaxed TTFT targets (no extra GPU runs needed).
 4. **Queue Threshold Sweep (`{2, 5, 10, 50}`):** Test Strategy B sensitivity to `QUEUE_THRESHOLD` (`sbatch --export=ALL hpc/control.sbatch sweep b sharegpt 1 <threshold>`).
 5. **Run Analysis & Cold-Start Breakdown:** `python3 analysis/coldstart.py --platform hpc` and `python3 analysis/make_charts.py --platform hpc`.
-6. **Queue-Aware Routing (JSQ) in `hpc/router.py`:** Add an optional `--routing jsq` mode that routes new requests to the replica with the fewest active/waiting requests instead of round-robin.
+6. **Queue-Aware Routing (JSQ):** built (`hpc/router.py --routing jsq`, or `ROUTING=jsq` for a run). Still to run: `bash hpc/run_study.sh jsq` (Strategy C, round robin vs JSQ, ShareGPT and both Azure traces).
 
 ---
 

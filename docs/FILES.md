@@ -11,6 +11,9 @@ Every file, 2 to 3 lines each. Claude Code keeps this updated.
 - `k8s/strategy-b-keda.yaml`: Strategy B, KEDA on waiting requests per replica.
 - `k8s/loadgen.yaml`: Locust pod inside the cluster; runs start with kubectl exec.
 - `hpc/vllm_replica.sbatch`: one vLLM replica as a Torch GPU job; registers host and port for the router.
+- `hpc/router.py`: the single address Locust or the replay sends to. Reads the replica registry every 5 s, keeps replicas that pass /health, and forwards streaming requests. `--routing rr` (round robin, default) or `--routing jsq` (join the shortest queue: the replica with the fewest requests in flight from the router). `GET /router/status` shows the mode and requests in flight per replica.
+- `hpc/control.sbatch`: one experiment run on a CPU node: router, first replica, autoscaler, load generator, `meta.json`. `ROUTING=jsq` in the environment selects the router mode and adds `_jsq` to the run folder.
+- `hpc/run_study.sh`: runs every run of a study one after another and skips runs that already have `requests.csv`. Study `jsq` runs Strategy C with round robin and with JSQ on ShareGPT and both Azure traces.
 - `hpc/download_model.sh`: one time pull of the vLLM SIF and model weights into /scratch.
 - `docs/RUN_ON_GCP.md`: GCP run guide from zero to teardown. GCP was tried, not used for results; see the note at its top.
 - `docs/VERIFY.md`: step by step verification. Part 1 (free local checks) applies to shared code; parts 2 and 3 are GCP only.

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Runs every experiment for a study in sequence on NYU HPC.
 # Usage:
-#   bash hpc/run_study.sh <main|main3|azure|sweep|warm> [repeats]
+#   bash hpc/run_study.sh <main|main3|azure|sharegpt|jsq|sweep|warm> [repeats]
+#   ROUTING=jsq bash hpc/run_study.sh azure   # any study with the join-the-shortest-queue router
 #
 set -euo pipefail
 source config/relay.env
@@ -23,6 +24,9 @@ run_one() {
   if [ -n "$thresh" ]; then
     target_dir="${target_dir}_t${thresh}"
   fi
+  if [ "${ROUTING:-rr}" != "rr" ]; then
+    target_dir="${target_dir}_${ROUTING}"
+  fi
 
   if [ -f "${target_dir}/requests.csv" ]; then
     echo "[Skip] Run ${strat}_${pat}_r${rep} already completed in ${target_dir}"
@@ -30,7 +34,7 @@ run_one() {
   fi
 
   echo ">>> Submitting Job: Study=$STUDY Strategy=$strat Pattern=$pat Repeat=$rep Threshold=$thresh"
-  local job_id=$(sbatch --parsable --export=ALL hpc/control.sbatch "$STUDY" "$strat" "$pat" "$rep" "$thresh")
+  local job_id=$(ROUTING="${ROUTING:-rr}" sbatch --parsable --export=ALL hpc/control.sbatch "$STUDY" "$strat" "$pat" "$rep" "$thresh")
   echo "Job ID: $job_id queued. Waiting for completion..."
 
   while squeue -j "$job_id" 2>/dev/null | grep -q "$job_id"; do
@@ -69,6 +73,15 @@ elif [ "$STUDY" == "azure" ]; then
     done
   done
 
+elif [ "$STUDY" == "jsq" ]; then
+  # Queue-aware routing: Strategy C with round robin vs join the shortest queue, on ShareGPT and both Azure traces
+  for rep in $(seq 1 "${REPEATS:-1}"); do
+    for pat in sharegpt azure_conv azure_code; do
+      ROUTING=rr run_one "c" "$pat" "$rep"
+      ROUTING=jsq run_one "c" "$pat" "$rep"
+    done
+  done
+
 elif [ "$STUDY" == "sharegpt" ]; then
   # 3-strategy comparison (a, b, c) on ShareGPT v3 prompts
   for rep in $(seq 1 "${REPEATS:-1}"); do
@@ -92,7 +105,7 @@ elif [ "$STUDY" == "warm" ]; then
   done
 
 else
-  echo "Unknown study: $STUDY. Expected 'main', 'sweep', or 'warm'."
+  echo "Unknown study: $STUDY. Expected main, main3, azure, sharegpt, jsq, sweep or warm."
   exit 1
 fi
 
