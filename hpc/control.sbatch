@@ -56,8 +56,12 @@ mkdir -p "$REGISTRY"
 module load python/3.11 2>/dev/null || true
 
 # 1. Start Router in background
-echo "[Control] Starting router on port $ROUTER_PORT (policy=${ROUTER_POLICY:-rr})..."
-python3 hpc/router.py --port "$ROUTER_PORT" --registry "$REGISTRY" --routing "${ROUTER_POLICY:-rr}" > "logs/router-${SLURM_JOB_ID}.log" 2>&1 &
+ROUTER_SCRIPT="hpc/router.py"
+if [ "${ROUTER_POLICY:-rr}" = "jsq" ]; then
+    ROUTER_SCRIPT="hpc/router_jsq.py"
+fi
+echo "[Control] Starting router ($ROUTER_SCRIPT) on port $ROUTER_PORT..."
+python3 "$ROUTER_SCRIPT" --port "$ROUTER_PORT" --registry "$REGISTRY" > "logs/router-${SLURM_JOB_ID}.log" 2>&1 &
 ROUTER_PID=$!
 
 # Cleanup trap
