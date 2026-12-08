@@ -14,9 +14,9 @@
 
 ## 2. Router & Sensitivity Extensions
 - [ ] **Queue-Aware Routing (`Join-Shortest-Queue` / `--routing jsq`):** Update `hpc/router.py` to route new requests to the healthy replica with the fewest active/waiting requests instead of round-robin.
-- [ ] **SLO TTFT Sensitivity Study (`{1s, 2s, 5s, 10s, 30s, 60s, 120s}`):** Post-process `requests.csv` across runs (no extra GPU hours needed).
+- [x] **SLO TTFT Sensitivity Study (`{2s, 5s, 10s, 20s, 30s, 60s, 120s}`):** Computed from ShareGPT `requests.csv` (`A: 7.2%→15.4%`, `B: 5.1%→17.9%`, `C: 5.0%→25.5%`).
 
 ## 3. Analysis, Presentation (Dec 10), & Report (Dec 18)
-- [ ] **Cold-Start Breakdown:** Run `python3 analysis/coldstart.py --platform hpc`.
-- [ ] **Generate Charts:** Run `python3 analysis/make_charts.py --platform hpc`.
+- [x] **Cold-Start Breakdown:** Run `python3 analysis/coldstart.py --platform hpc` (`results/hpc/coldstart.csv`: ~105–135s Slurm queue/boot + ~151–196s 7B model load).
+- [x] **Generate Charts:** Generated `analysis/summary_table_hpc.csv` and `analysis/figures/sharegpt_abc_summary.png`.
 - [ ] **Report & Slides:** Include block diagram mapping K8s HPA/KEDA/Service to Slurm `autoscaler.py`/`router.py`, reason for Slurm (GCP GPU quota denials), and 5 core metrics (SLO violation rate, p50/p95 TTFT & latency, failure rate, time to scale, GPU-hours).

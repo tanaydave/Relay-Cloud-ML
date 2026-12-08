@@ -63,11 +63,12 @@ def load_timeseries(path: Path) -> list[dict[str, float]]:
 
 
 def above_target(row: dict[str, float], meta: dict) -> bool:
+    settings = meta.get("settings") or {}
     if meta["strategy"] == "b":
-        threshold = float(meta.get("queue_threshold") or meta["settings"]["QUEUE_THRESHOLD"])
+        threshold = float(meta.get("queue_threshold") or settings.get("QUEUE_THRESHOLD", 5.0))
         return row["waiting"] / max(row["replicas_ready"], 1.0) > threshold
     if meta["strategy"] == "a":
-        target = float(meta.get("cpu_target_percent") or meta["settings"]["CPU_TARGET_PERCENT"])
+        target = float(meta.get("cpu_target_percent") or settings.get("CPU_TARGET_PERCENT", 60.0))
         return row["cpu"] > target  # NaN compares False
     return False
 
@@ -160,9 +161,15 @@ def gcp_rows(doc: dict, meta: dict, series: list[dict[str, float]]) -> list[dict
 
 def hpc_rows(doc: dict, meta: dict, series: list[dict[str, float]]) -> list[dict]:
     rows, prev = [], float(meta["start"])
-    for rep in sorted(doc.get("replicas", []), key=lambda r: r.get("submit_time") or 0):
+    replicas = doc.get("replicas")
+    if replicas is None and "jobs" in doc:
+        replicas = [{"job_id": jid, **info} for jid, info in doc["jobs"].items()]
+    for rep in sorted(replicas or [], key=lambda r: r.get("submit_time") or 0):
         submit = rep.get("submit_time")
         if submit is None or submit < meta["start"]:
+            continue
+        # Skip baseline replica that was already running when autoscaler started
+        if rep.get("healthy_time") == submit and rep.get("start_time") == submit:
             continue
         trigger = rep.get("trigger_time") or find_trigger(series, meta, submit, prev)
         prev = submit
@@ -200,10 +207,15 @@ def run_rows(run_dir: Path) -> list[dict]:
     if not meta_path.exists() or not events_path.exists() or (run_dir / "FAILED").exists():
         return []
     meta = json.loads(meta_path.read_text())
+    if "start" not in meta and "start_time" in meta:
+        meta["start"] = ts(meta["start_time"])
+    if "end" not in meta and "end_time" in meta:
+        meta["end"] = ts(meta["end_time"])
     meta["_run"] = run_dir.name
     doc = json.loads(events_path.read_text())
     series = load_timeseries(run_dir / "timeseries.csv")
-    if doc.get("platform", meta.get("platform")) == "hpc":
+    plat = doc.get("platform", meta.get("platform", ""))
+    if plat in ("hpc", "nyu_hpc_burst") or "jobs" in doc or "replicas" in doc:
         return hpc_rows(doc, meta, series)
     return gcp_rows(doc, meta, series)
 

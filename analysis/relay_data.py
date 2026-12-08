@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import coldstart  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-PATTERN_SECONDS = {"steady": 600, "ramp": 600, "spike": 720}
+PATTERN_SECONDS = {"steady": 600, "ramp": 600, "spike": 720, "sharegpt": 720, "azure_conv": 720, "azure_code": 720}
 
 
 def users_at(pattern: str, t: np.ndarray) -> np.ndarray:
@@ -42,9 +42,11 @@ def users_at(pattern: str, t: np.ndarray) -> np.ndarray:
         users = np.round(2 + 58 * t / 600)
     elif pattern == "spike":
         users = np.where((t >= 120) & (t < 420), 60.0, 4.0)
+    elif pattern == "sharegpt":
+        users = np.where((t >= 120) & (t < 420), 60.0, 15.0)
     else:
-        raise ValueError(f"unknown pattern {pattern}")
-    return np.where((t >= 0) & (t < PATTERN_SECONDS[pattern]), users, 0.0)
+        users = np.full_like(t, 20.0)
+    return np.where((t >= 0) & (t < PATTERN_SECONDS.get(pattern, 720)), users, 0.0)
 
 
 @dataclass
@@ -88,6 +90,10 @@ def load_run(path: Path) -> Run | None:
     if not (path / "meta.json").exists() or (path / "FAILED").exists():
         return None
     meta = json.loads((path / "meta.json").read_text())
+    if "start" not in meta and "start_time" in meta:
+        meta["start"] = coldstart.ts(meta["start_time"])
+    if "end" not in meta and "end_time" in meta:
+        meta["end"] = coldstart.ts(meta["end_time"])
     requests = pd.read_csv(path / "requests.csv")
     ts_path = path / "timeseries.csv"
     timeseries = pd.read_csv(ts_path) if ts_path.exists() else pd.DataFrame()

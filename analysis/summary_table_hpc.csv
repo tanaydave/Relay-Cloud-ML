@@ -1,0 +1,4 @@
+study,strategy,pattern,variant,runs,slo_violation_rate_mean,slo_violation_rate_min,slo_violation_rate_max,p50_ttft_s_mean,p95_ttft_s_mean,p95_ttft_s_min,p95_ttft_s_max,p50_latency_s_mean,p95_latency_s_mean,gpu_hours_mean,gpu_hours_min,gpu_hours_max,gpu_slice_hours_mean,cost_hours_mean,cost_hours_min,cost_hours_max,replica_hours_mean,max_replicas_mean,time_to_scale_s_mean,time_to_scale_s_min,time_to_scale_s_max,failed_mean,requests_mean
+sharegpt,a,sharegpt,,1,0.9282,0.9282,0.9282,6.6099,95.6303,95.6303,95.6303,31.2688,109.6705,0.2377,0.2377,0.2377,,0.2377,0.2377,0.2377,0.2377,1.0,0.0,0.0,0.0,20681.0,24441.0
+sharegpt,b,sharegpt,,1,0.9493,0.9493,0.9493,29.8402,98.903,98.903,98.903,49.0337,113.5745,0.4405,0.4405,0.4405,,0.4405,0.4405,0.4405,0.4405,3.0,0.0,0.0,0.0,20060.0,24441.0
+sharegpt,c,sharegpt,,1,0.9505,0.9505,0.9505,33.6502,110.9223,110.9223,110.9223,44.8462,116.1819,0.4787,0.4787,0.4787,,0.4787,0.4787,0.4787,0.4787,3.0,0.0,0.0,0.0,18204.0,24441.0

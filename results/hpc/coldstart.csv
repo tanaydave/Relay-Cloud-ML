@@ -1,0 +1,8 @@
+platform,study,run,strategy,pattern,repeat,variant,replica,new_node,decision_s,node_start_s,image_pull_s,model_load_s,other_s,total_s,trigger_time,rescale_time,created_time,ready_time
+nyu_hpc_burst,sharegpt,a_sharegpt_r1,a,sharegpt,1,,55785,1,,0.0,0.0,0.0,0.0,0.0,,1796350486.4,1796350486.4,1796350486.4
+nyu_hpc_burst,sharegpt,b_sharegpt_r1,b,sharegpt,1,,59691,1,,0.0,0.0,0.0,0.0,0.0,,1796539754.1,1796539754.1,1796539754.1
+nyu_hpc_burst,sharegpt,b_sharegpt_r1,b,sharegpt,1,,59695,1,0.0,105.0,0.0,180.5,0.0,285.5,1796539844.2,1796539844.3,1796539844.3,1796540129.8
+nyu_hpc_burst,sharegpt,b_sharegpt_r1,b,sharegpt,1,,59698,1,271.8,118.5,0.0,151.5,0.0,541.8,1796539859.2,1796540131.0,1796540131.0,1796540401.0
+nyu_hpc_burst,sharegpt,c_sharegpt_r1,c,sharegpt,1,,59740,1,,0.0,0.0,0.0,0.0,0.0,,1796541889.5,1796541889.5,1796541889.5
+nyu_hpc_burst,sharegpt,c_sharegpt_r1,c,sharegpt,1,,59747,1,,120.0,0.0,195.9,0.0,316.0,,1796542024.7,1796542024.7,1796542340.7
+nyu_hpc_burst,sharegpt,c_sharegpt_r1,c,sharegpt,1,,59749,1,,135.0,0.0,150.9,0.0,286.0,,1796542039.7,1796542039.7,1796542325.7
