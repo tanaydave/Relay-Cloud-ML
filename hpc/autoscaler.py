@@ -141,7 +141,7 @@ def main():
     cpu_target = args.threshold or float(os.environ.get("CPU_TARGET_PERCENT", 60.0))
     queue_threshold = args.threshold or float(os.environ.get("QUEUE_THRESHOLD", 5.0))
     tap_threshold = args.threshold or float(os.environ.get("TAP_SATURATION_THRESHOLD", 0.80))
-    t_cold_s = float(os.environ.get("COLD_START_S", 60.0))
+    t_cold_s = float(os.environ.get("COLD_START_S", 180.0))
     ewma_alpha = float(os.environ.get("TAP_EWMA_ALPHA", 0.35))
 
     print(f"[Autoscaler] Strategy: {args.strategy.upper()} | Min: {min_replicas} | Max: {max_replicas} | Interval: {check_interval}s")
