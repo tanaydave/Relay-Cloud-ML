@@ -1,0 +1,30 @@
+{
+  "events": [
+    {
+      "timestamp": 1796710620.0628874,
+      "event": "SCALE_UP_SUBMIT",
+      "job_id": "65366",
+      "detail": ""
+    }
+  ],
+  "jobs": {
+    "65291": {
+      "submit_time": 1796710619.8658242,
+      "start_time": 1796710619.8658245,
+      "registry_time": 1796710619.8658245,
+      "healthy_time": 1796710619.8658245
+    },
+    "65308": {
+      "submit_time": 1796710619.8658261,
+      "start_time": 1796710619.8658261,
+      "registry_time": 1796710619.8658264,
+      "healthy_time": 1796710619.8658264
+    },
+    "65366": {
+      "submit_time": 1796710620.0628834,
+      "start_time": null,
+      "registry_time": null,
+      "healthy_time": null
+    }
+  }
+}
