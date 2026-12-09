@@ -6,14 +6,18 @@ import math
 import os
 import re
 import subprocess
+import sys
 import time
 from typing import Dict, List, Optional
 import requests
+
+import pool  # hpc/pool.py: warm pool helpers, used when POOL=1
 
 timeseries_records: List[Dict[str, float]] = []
 events_records: List[Dict] = []
 managed_jobs: Dict[str, Dict] = {}  # job_id -> {submit_time, start_time, registry_time, healthy_time}
 last_scale_down_time = 0.0
+POOL_MODE = os.environ.get("POOL", "0") == "1"  # take replicas from the warm pool (hpc/pool.py) instead of sbatch
 
 
 def log_event(event_type: str, job_id: str, detail: str = ""):
@@ -27,7 +31,21 @@ def log_event(event_type: str, job_id: str, detail: str = ""):
     print(f"[Autoscaler Event] {event_type} - Job: {job_id} {detail}")
 
 
+def take_pool_replica() -> Optional[str]:
+    """Scale up from the warm pool: the replica is already loaded, so it is ready at once."""
+    job_id = pool.take_replica()
+    if job_id is None:
+        log_event("POOL_EMPTY", "-", "no free pool replica")
+        return None
+    t_now = time.time()
+    managed_jobs[job_id] = {"submit_time": t_now, "start_time": t_now, "registry_time": t_now, "healthy_time": None}
+    log_event("SCALE_UP_POOL", job_id)
+    return job_id
+
+
 def submit_replica() -> Optional[str]:
+    if POOL_MODE:
+        return take_pool_replica()
     cmd = ["sbatch", "--export=ALL", "hpc/vllm_replica.sbatch"]
     try:
         res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
@@ -50,6 +68,11 @@ def submit_replica() -> Optional[str]:
 
 
 def cancel_replica(job_id: str):
+    if POOL_MODE:
+        pool.release_replica(job_id)
+        log_event("SCALE_DOWN_POOL", job_id)
+        managed_jobs.pop(job_id, None)
+        return
     cmd = ["scancel", job_id]
     try:
         subprocess.run(cmd, check=True)
@@ -144,7 +167,8 @@ def main():
     t_cold_s = float(os.environ.get("COLD_START_S", 60.0))
     ewma_alpha = float(os.environ.get("TAP_EWMA_ALPHA", 0.35))
 
-    print(f"[Autoscaler] Strategy: {args.strategy.upper()} | Min: {min_replicas} | Max: {max_replicas} | Interval: {check_interval}s")
+    print(f"[Autoscaler] Strategy: {args.strategy.upper()} | Min: {min_replicas} | Max: {max_replicas} | "
+          f"Interval: {check_interval}s | Pool: {POOL_MODE}")
 
     last_cpu_seconds = 0.0
     last_scrape_time = time.time()
@@ -183,6 +207,10 @@ def main():
 
     while True:
         t_start = time.time()
+        if POOL_MODE:
+            for jid in pool.drop_dead_entries(registry_dir):
+                managed_jobs.pop(jid, None)
+                log_event("POOL_REPLICA_ENDED", jid)
         update_job_states(registry_dir)
 
         # Discover healthy endpoints from router or registry

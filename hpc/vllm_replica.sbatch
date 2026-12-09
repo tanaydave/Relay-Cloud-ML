@@ -1,22 +1,21 @@
 #!/bin/bash
-# One vLLM replica node on NYU HPC Burst (A100 or L4 GPU).
-# Default: one 2x A100 node (c24m170-a100-2); the model is split over both GPUs (tensor parallel 2).
-# That partition only accepts jobs that ask for both GPUs. For the 1x A100 partition, submit with
-#   sbatch --partition=c12m85-a100-1 --gres=gpu:a100:1 hpc/vllm_replica.sbatch
-# The tensor parallel size follows the number of GPUs Slurm gives the job.
+# One vLLM replica on NYU HPC Burst: one A100 on c12m85-a100-1.
+# Submitted by hpc/control.sbatch and hpc/autoscaler.py (job name relay-vllm), or by hpc/pool.py (relay-pool).
+# REPLICA_REGISTRY sets where it registers host:port: the router's registry (default) or the warm pool folder.
+# The tensor parallel size follows the number of GPUs Slurm gives the job (1 here).
 #SBATCH --job-name=relay-vllm
 #SBATCH --account=csci_ga_3033_085-2026fa
-#SBATCH --partition=c24m170-a100-2
-#SBATCH --gres=gpu:a100:2
-#SBATCH --cpus-per-task=8
-#SBATCH --mem=64GB
+#SBATCH --partition=c12m85-a100-1
+#SBATCH --gres=gpu:a100:1
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=32GB
 #SBATCH --time=02:00:00
 #SBATCH --output=logs/vllm-%j.out
 
 set -euo pipefail
 source config/relay.env
 
-REGISTRY="${RELAY_SCRATCH}/registry"
+REGISTRY="${REPLICA_REGISTRY:-${RELAY_SCRATCH}/registry}"
 mkdir -p "$REGISTRY" logs
 PORT=$((20000 + RANDOM % 20000))
 HOST=$(hostname)

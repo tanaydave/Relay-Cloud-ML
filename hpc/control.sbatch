@@ -76,15 +76,24 @@ cleanup() {
   echo "[Control] Cleaning up background processes and replicas..."
   kill -9 "$ROUTER_PID" 2>/dev/null || true
   kill -9 "${AUTOSCALER_PID:-}" 2>/dev/null || true
-  scancel -u "$USER" -n relay-vllm 2>/dev/null || true
+  scancel -u "$USER" -n relay-vllm 2>/dev/null || true   # pool replicas (relay-pool) are left running
   find "$REGISTRY" -mindepth 1 -maxdepth 1 -type f -delete 2>/dev/null || true
   echo "[Control] Cleanup complete."
 }
 trap cleanup EXIT
 
-# 2. Start initial baseline replica (1 GPU)
-echo "[Control] Submitting initial baseline replica..."
-sbatch --export=ALL hpc/vllm_replica.sbatch
+# 2. Start initial baseline replica (1 GPU). With POOL=1 (set by hpc/pool.sbatch) take a loaded one from the
+#    warm pool instead; the cleanup below then hands every replica of this run back to the pool.
+if [ "${POOL:-0}" = "1" ]; then
+  echo "[Control] Taking the first replica from the warm pool..."
+  until FIRST=$(python3 hpc/pool.py take); do
+    echo "[Control] No free pool replica yet..."; sleep 10
+  done
+  echo "[Control] Using pool replica $FIRST"
+else
+  echo "[Control] Submitting initial baseline replica..."
+  sbatch --export=ALL hpc/vllm_replica.sbatch
+fi
 
 # Wait for 1 healthy replica in router
 echo "[Control] Waiting for 1 replica to be healthy in router..."
@@ -144,6 +153,7 @@ meta = {
     'repeat': int('${REPEAT}'),
     'threshold': '${THRESHOLD}',
     'routing': '${ROUTING}',
+    'pool': '${POOL:-0}' == '1',
     'variant': '' if '${ROUTING}' == 'rr' else '${ROUTING}',
     'model_id': '${MODEL_ID}',
     'start_time': '${TIMESTAMP_START}',

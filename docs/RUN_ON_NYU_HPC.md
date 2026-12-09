@@ -105,6 +105,7 @@ curl -s "http://${REPLICA_ENDPOINT}/metrics" | grep num_requests_waiting
 
 # Clean up test replica
 scancel -u $USER -n relay-vllm
+scancel -u $USER -n relay-poolmgr,relay-pool
 rm -f /scratch/$USER/relay/registry/*
 ```
 
@@ -170,6 +171,22 @@ grep 'Starting router on port' $(ls -t logs/control-*.out | head -n 1)
 ```
 JSQ runs get `_jsq` at the end of their folder name, for example `results/hpc/jsq/c_azure_conv_r1_jsq/`, and `meta.json` holds `"routing": "jsq"`.
 
+### Warm GPU Pool (POOL=1)
+Use this when single A100 nodes are slow to get. `hpc/pool.sbatch` collects `POOL_SIZE` (default 5) single A100 replicas, keeps every replica that no run is using busy with filler requests from `loadtest/prompts.json` (128 output tokens, one at a time with a 1 s pause; `FILLER_CONCURRENCY` and `FILLER_PAUSE_S` change it), and starts the study once all are healthy. During a run, a scale up moves a loaded pool replica into the router and a scale down gives it back, so scale ups take seconds instead of a cold start. When the study's control jobs are gone the pool cancels its replicas and exits.
+
+```bash
+sed -i 's/^MAX_REPLICAS=.*/MAX_REPLICAS=5/' config/relay.env   # match the pool size
+sbatch hpc/pool.sbatch jsq
+squeue -u $USER                 # relay-poolmgr running, relay-pool replicas queued or running
+tail -f logs/pool-<job id>.out  # one status line a minute: queued/running, healthy, in experiment, filler
+# GPU use of one pool replica:
+srun --jobid=<relay-pool job id> --overlap nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv
+```
+
+What changes in the results: `meta.json` has `"pool": true`; `events.json` shows `SCALE_UP_POOL` and `SCALE_DOWN_POOL` instead of Slurm submits; `replicas_ready` in `timeseries.csv` counts only replicas in the run, so GPU hours from it are the run's share. The GPU hours of holding the pool, and the cold start of every pool replica (submit, running, healthy), are in `results/hpc/pool/pool_<job id>.json`. Say in the report that pooled runs measure scaling without cold starts.
+
+Stop everything: `scancel -u $USER -n relay-poolmgr,relay-pool,relay-ctrl`.
+
 ---
 
 ## 6. Emergency Cleanup
@@ -179,6 +196,7 @@ Stop all running control and replica jobs immediately so you do not burn GPU hou
 ```bash
 scancel -u $USER -n relay-ctrl
 scancel -u $USER -n relay-vllm
+scancel -u $USER -n relay-poolmgr,relay-pool
 rm -f /scratch/$USER/relay/registry/*
 squeue -u $USER
 ```
