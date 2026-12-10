@@ -11,13 +11,15 @@ import time
 from typing import Dict, List, Optional
 import requests
 
-import pool  # hpc/pool.py: warm pool helpers, used when POOL=1
-
 timeseries_records: List[Dict[str, float]] = []
 events_records: List[Dict] = []
 managed_jobs: Dict[str, Dict] = {}  # job_id -> {submit_time, start_time, registry_time, healthy_time}
 last_scale_down_time = 0.0
-POOL_MODE = os.environ.get("POOL", "0") == "1"  # take replicas from the warm pool (hpc/pool.py) instead of sbatch
+
+
+def job_of(name: str) -> str:
+    """Registry names are <slurm job id>_<gpu index> (one replica per GPU); return the Slurm job id."""
+    return name.split("_")[0]
 
 
 def log_event(event_type: str, job_id: str, detail: str = ""):
@@ -31,21 +33,7 @@ def log_event(event_type: str, job_id: str, detail: str = ""):
     print(f"[Autoscaler Event] {event_type} - Job: {job_id} {detail}")
 
 
-def take_pool_replica() -> Optional[str]:
-    """Scale up from the warm pool: the replica is already loaded, so it is ready at once."""
-    job_id = pool.take_replica()
-    if job_id is None:
-        log_event("POOL_EMPTY", "-", "no free pool replica")
-        return None
-    t_now = time.time()
-    managed_jobs[job_id] = {"submit_time": t_now, "start_time": t_now, "registry_time": t_now, "healthy_time": None}
-    log_event("SCALE_UP_POOL", job_id)
-    return job_id
-
-
 def submit_replica() -> Optional[str]:
-    if POOL_MODE:
-        return take_pool_replica()
     cmd = ["sbatch", "--export=ALL", "hpc/vllm_replica.sbatch"]
     try:
         res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
@@ -68,11 +56,6 @@ def submit_replica() -> Optional[str]:
 
 
 def cancel_replica(job_id: str):
-    if POOL_MODE:
-        pool.release_replica(job_id)
-        log_event("SCALE_DOWN_POOL", job_id)
-        managed_jobs.pop(job_id, None)
-        return
     cmd = ["scancel", job_id]
     try:
         subprocess.run(cmd, check=True)
@@ -104,7 +87,7 @@ def update_job_states(registry_dir: str):
     # Check registry files
     if os.path.isdir(registry_dir):
         for f in glob.glob(os.path.join(registry_dir, "*")):
-            jid = os.path.basename(f)
+            jid = job_of(os.path.basename(f))
             if jid in managed_jobs and managed_jobs[jid]["registry_time"] is None:
                 managed_jobs[jid]["registry_time"] = time.time()
                 log_event("JOB_REGISTERED", jid)
@@ -160,6 +143,7 @@ def main():
     scale_down_window = int(os.environ.get("SCALE_DOWN_WINDOW_S", 120))
     min_replicas = int(os.environ.get("MIN_REPLICAS", 1))
     max_replicas = int(os.environ.get("MAX_REPLICAS", 3))
+    per_job = int(os.environ.get("REPLICAS_PER_JOB", 2))  # replicas per Slurm job: one per GPU of the node
 
     cpu_target = args.threshold or float(os.environ.get("CPU_TARGET_PERCENT", 60.0))
     queue_threshold = args.threshold or float(os.environ.get("QUEUE_THRESHOLD", 5.0))
@@ -168,7 +152,7 @@ def main():
     ewma_alpha = float(os.environ.get("TAP_EWMA_ALPHA", 0.35))
 
     print(f"[Autoscaler] Strategy: {args.strategy.upper()} | Min: {min_replicas} | Max: {max_replicas} | "
-          f"Interval: {check_interval}s | Pool: {POOL_MODE}")
+          f"Replicas per job: {per_job} | Interval: {check_interval}s")
 
     last_cpu_seconds = 0.0
     last_scrape_time = time.time()
@@ -178,7 +162,7 @@ def main():
     # Discover existing replicas registered at start
     if os.path.isdir(registry_dir):
         for f in glob.glob(os.path.join(registry_dir, "*")):
-            jid = os.path.basename(f)
+            jid = job_of(os.path.basename(f))
             managed_jobs[jid] = {
                 "submit_time": time.time(),
                 "start_time": time.time(),
@@ -207,10 +191,6 @@ def main():
 
     while True:
         t_start = time.time()
-        if POOL_MODE:
-            for jid in pool.drop_dead_entries(registry_dir):
-                managed_jobs.pop(jid, None)
-                log_event("POOL_REPLICA_ENDED", jid)
         update_job_states(registry_dir)
 
         # Discover healthy endpoints from router or registry
@@ -228,9 +208,9 @@ def main():
                             if r.status_code == 200:
                                 healthy_endpoints.append(ep)
                                 registered_job_ids.append(jid)
-                                if jid in managed_jobs and managed_jobs[jid]["healthy_time"] is None:
-                                    managed_jobs[jid]["healthy_time"] = time.time()
-                                    log_event("JOB_FIRST_HEALTHY", jid)
+                                if job_of(jid) in managed_jobs and managed_jobs[job_of(jid)]["healthy_time"] is None:
+                                    managed_jobs[job_of(jid)]["healthy_time"] = time.time()
+                                    log_event("JOB_FIRST_HEALTHY", job_of(jid))
                 except Exception:
                     pass
 
@@ -292,15 +272,16 @@ def main():
                     desired_replicas = max(num_ready - 1, min_replicas)
 
         # Execute scale decisions
-        current_total = len(managed_jobs)
+        # Replicas come in steps of per_job (one Slurm job = one node = per_job replicas).
+        current_total = len(managed_jobs) * per_job   # replicas ready or on their way
         if desired_replicas > current_total and current_total < max_replicas:
-            print(f"[Autoscaler] Scaling UP: {current_total} -> {desired_replicas}")
+            print(f"[Autoscaler] Scaling UP: {current_total} -> {current_total + per_job} replicas")
             submit_replica()
         elif desired_replicas < num_ready and (now - last_scale_down_time) > scale_down_window:
-            if registered_job_ids and len(registered_job_ids) > min_replicas:
-                newest_jid = sorted(registered_job_ids)[-1]
-                print(f"[Autoscaler] Scaling DOWN: removing newest replica {newest_jid}")
-                cancel_replica(newest_jid)
+            if registered_job_ids and num_ready - per_job >= min_replicas:
+                newest_job = max({job_of(n) for n in registered_job_ids}, key=int)
+                print(f"[Autoscaler] Scaling DOWN: removing newest node {newest_job} ({per_job} replicas)")
+                cancel_replica(newest_job)
                 last_scale_down_time = now
 
         # Sleep remaining interval
