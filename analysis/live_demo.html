@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Relay — Live A vs B vs C Comparison Monitor</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #131a26;
+      --border: #232f45;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --blue: #3b82f6;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
+      background: var(--bg);
+      color: var(--text);
+      padding: 20px;
+      line-height: 1.4;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 16px;
+    }
+    .title h1 { font-size: 20px; font-weight: 700; }
+    .title p { font-size: 12px; color: var(--muted); }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    select, button {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--blue); }
+    button.primary { background: var(--blue); border-color: var(--blue); font-weight: 600; }
+    .scrubber-bar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 10px 16px;
+      border-radius: 8px;
+      margin-bottom: 16px;
+    }
+    .scrubber-bar input[type="range"] { flex: 1; accent-color: var(--blue); }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 1000px) { .grid-3 { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+    }
+    .card h2 {
+      font-size: 13px;
+      color: var(--muted);
+      text-transform: uppercase;
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+    .stat-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 10px;
+      font-size: 12px;
+    }
+    .stat { background: #0e141f; padding: 8px; border-radius: 6px; }
+    .stat .l { color: var(--muted); font-size: 10px; text-transform: uppercase; }
+    .stat .v { font-size: 16px; font-weight: 700; margin-top: 2px; }
+    .gpu-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+      gap: 6px;
+    }
+    .gpu-slot {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 4px;
+      text-align: center;
+      background: #0e141f;
+      font-size: 10px;
+    }
+    .gpu-slot.ready { border-color: var(--green); background: rgba(34, 197, 94, 0.12); color: var(--green); }
+    .gpu-slot.starting {
+      border-color: var(--amber);
+      background: rgba(245, 158, 11, 0.15);
+      color: var(--amber);
+      animation: pulse 1.3s infinite;
+    }
+    .gpu-slot.idle { color: var(--muted); opacity: 0.45; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+    canvas { width: 100%; height: 210px; display: block; }
+    .legend { font-size: 11px; color: var(--muted); display: flex; gap: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title">
+      <h1>Relay — Live Strategy A vs B vs C Monitor</h1>
+      <p>Synchronized replay of CPU HPA (A) vs Queue/KEDA (B) vs Relay (C) with cold-start tracking</p>
+    </div>
+    <div class="controls">
+      <select id="benchSelect">
+        <option value="azure">Azure Conv (a/b/c_azure_conv_r1)</option>
+        <option value="sharegpt">ShareGPT (a/b/c_sharegpt_r1)</option>
+      </select>
+      <button id="playBtn" class="primary">Play</button>
+      <button id="resetBtn">Reset</button>
+      <select id="speedSelect">
+        <option value="1">1x</option>
+        <option value="2">2x</option>
+        <option value="5" selected>5x</option>
+        <option value="10">10x</option>
+        <option value="20">20x</option>
+      </select>
+    </div>
+  </header>
+
+  <div class="scrubber-bar">
+    <span id="timeLabel">0s / 0s</span>
+    <input type="range" id="scrubber" min="0" max="100" value="0" />
+  </div>
+
+  <!-- 3-way live GPU & KPI cards -->
+  <div class="grid-3" id="stratCards"></div>
+
+  <!-- 3-way synchronized comparison charts -->
+  <div class="grid-3">
+    <div class="card">
+      <h2>
+        <span>Ready Replicas Over Time</span>
+        <span class="legend">
+          <span><span class="dot" style="background:var(--red)"></span>A</span>
+          <span><span class="dot" style="background:var(--amber)"></span>B</span>
+          <span><span class="dot" style="background:var(--green)"></span>C</span>
+        </span>
+      </h2>
+      <canvas id="chartReplicas"></canvas>
+    </div>
+    <div class="card">
+      <h2>
+        <span>Waiting Queue Depth</span>
+        <span class="legend">
+          <span><span class="dot" style="background:var(--red)"></span>A</span>
+          <span><span class="dot" style="background:var(--amber)"></span>B</span>
+          <span><span class="dot" style="background:var(--green)"></span>C</span>
+        </span>
+      </h2>
+      <canvas id="chartQueue"></canvas>
+    </div>
+    <div class="card">
+      <h2>
+        <span>p95 TTFT (seconds)</span>
+        <span class="legend">
+          <span><span class="dot" style="background:var(--red)"></span>A</span>
+          <span><span class="dot" style="background:var(--amber)"></span>B</span>
+          <span><span class="dot" style="background:var(--green)"></span>C</span>
+        </span>
+      </h2>
+      <canvas id="chartTtft"></canvas>
+    </div>
+  </div>
+
+  <script>
+    const STRATEGIES = [
+      { key: "a", label: "Strategy A (CPU HPA)", color: "#ef4444" },
+      { key: "b", label: "Strategy B (Queue/KEDA)", color: "#f59e0b" },
+      { key: "c", label: "Strategy C (Relay)", color: "#22c55e" }
+    ];
+
+    let runs = {};
+    let duration = 0;
+    let currentTime = 0;
+    let playing = false;
+    let lastFrame = null;
+
+    const benchSelect = document.getElementById("benchSelect");
+    const playBtn = document.getElementById("playBtn");
+    const resetBtn = document.getElementById("resetBtn");
+    const speedSelect = document.getElementById("speedSelect");
+    const scrubber = document.getElementById("scrubber");
+
+    function parseCSV(text) {
+      const lines = text.trim().split(/\r?\n/);
+      const headers = lines[0].split(",");
+      return lines.slice(1).map(line => {
+        const vals = line.split(",");
+        const obj = {};
+        headers.forEach((h, i) => obj[h] = parseFloat(vals[i]));
+        return obj;
+      });
+    }
+
+    async function loadBenchmark(bench) {
+      playing = false;
+      playBtn.textContent = "Play";
+      const suffix = bench === "azure" ? "azure_conv_r1" : "sharegpt_r1";
+
+      await Promise.all(STRATEGIES.map(async s => {
+        const base = `../results/hpc/${bench}/${s.key}_${suffix}`;
+        const [tsRes, reqRes] = await Promise.all([
+          fetch(`${base}/timeseries.csv`),
+          fetch(`${base}/requests.csv`)
+        ]);
+        const tsRaw = parseCSV(await tsRes.text());
+        const reqRaw = parseCSV(await reqRes.text());
+        const t0 = tsRaw[0].time;
+        const ts = tsRaw.map(r => ({ ...r, t: r.time - t0 }));
+        const req = reqRaw.map(r => ({ ...r, t: r.start - t0 })).filter(r => r.t >= 0);
+        runs[s.key] = { ts, req, dur: ts[ts.length - 1].t };
+      }));
+
+      duration = Math.max(...Object.values(runs).map(r => r.dur));
+      currentTime = 0;
+      scrubber.max = Math.ceil(duration);
+      scrubber.value = 0;
+      render();
+    }
+
+    function drawMultiChart(canvasId, field, maxYOverride = null) {
+      const canvas = document.getElementById(canvasId);
+      const ctx = canvas.getContext("2d");
+      const w = canvas.width = canvas.clientWidth * 2;
+      const h = canvas.height = canvas.clientHeight * 2;
+      ctx.clearRect(0, 0, w, h);
+
+      const pad = 32;
+      const plotW = w - pad * 2;
+      const plotH = h - pad * 2;
+
+      ctx.strokeStyle = "#232f45";
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const y = pad + (plotH * i) / 4;
+        ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(w - pad, y); ctx.stroke();
+      }
+
+      const maxY = maxYOverride || Math.max(1, ...STRATEGIES.flatMap(s => runs[s.key].ts.map(d => d[field])));
+
+      STRATEGIES.forEach(s => {
+        const visible = runs[s.key].ts.filter(d => d.t <= currentTime);
+        if (visible.length < 2) return;
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        visible.forEach((d, idx) => {
+          const x = pad + (d.t / duration) * plotW;
+          const y = pad + plotH - (Math.min(d[field], maxY) / maxY) * plotH;
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      });
+    }
+
+    function render() {
+      document.getElementById("timeLabel").textContent = `${Math.floor(currentTime)}s / ${Math.floor(duration)}s`;
+      scrubber.value = Math.floor(currentTime);
+
+      const container = document.getElementById("stratCards");
+      container.innerHTML = STRATEGIES.map(s => {
+        const r = runs[s.key];
+        const idx = r.ts.findLastIndex(d => d.t <= currentTime);
+        const snap = idx >= 0 ? r.ts[idx] : r.ts[0];
+        const ready = snap.replicas_ready;
+        const alloc = snap.gpu_nodes;
+        const starting = Math.max(0, alloc - ready);
+
+        let gpus = "";
+        for (let i = 1; i <= 7; i++) {
+          if (i <= ready) gpus += `<div class="gpu-slot ready"><b>GPU ${i}</b><br>READY</div>`;
+          else if (i <= alloc) gpus += `<div class="gpu-slot starting"><b>GPU ${i}</b><br>COLD</div>`;
+          else gpus += `<div class="gpu-slot idle"><b>GPU ${i}</b><br>IDLE</div>`;
+        }
+
+        return `<div class="card">
+          <h2><span><span class="dot" style="background:${s.color}"></span>${s.label}</span><span>${ready}/${alloc} Ready (${starting} Cold)</span></h2>
+          <div class="stat-row">
+            <div class="stat"><div class="l">Waiting</div><div class="v">${Math.round(snap.waiting)}</div></div>
+            <div class="stat"><div class="l">Running</div><div class="v">${Math.round(snap.running)}</div></div>
+            <div class="stat"><div class="l">p95 TTFT</div><div class="v">${snap.p95_ttft.toFixed(2)}s</div></div>
+          </div>
+          <div class="gpu-grid">${gpus}</div>
+        </div>`;
+      }).join("");
+
+      drawMultiChart("chartReplicas", "replicas_ready", 7);
+      drawMultiChart("chartQueue", "waiting");
+      drawMultiChart("chartTtft", "p95_ttft");
+    }
+
+    function tick(ts) {
+      if (!playing) return;
+      if (lastFrame !== null) {
+        const dt = (ts - lastFrame) / 1000;
+        currentTime = Math.min(duration, currentTime + dt * parseFloat(speedSelect.value));
+        render();
+        if (currentTime >= duration) {
+          playing = false;
+          playBtn.textContent = "Play";
+        }
+      }
+      lastFrame = ts;
+      if (playing) requestAnimationFrame(tick);
+    }
+
+    playBtn.onclick = () => {
+      playing = !playing;
+      playBtn.textContent = playing ? "Pause" : "Play";
+      lastFrame = null;
+      if (playing) requestAnimationFrame(tick);
+    };
+    resetBtn.onclick = () => { currentTime = 0; render(); };
+    scrubber.oninput = (e) => { currentTime = parseFloat(e.target.value); render(); };
+    benchSelect.onchange = () => loadBenchmark(benchSelect.value);
+
+    loadBenchmark(benchSelect.value);
+  </script>
+</body>
+</html>
