@@ -57,7 +57,7 @@ module load python/3.11 2>/dev/null || true
 
 # 1. Start Router in background
 ROUTER_SCRIPT="hpc/router.py"
-if [ "${ROUTER_POLICY:-rr}" = "jsq" ]; then
+if [ "${ROUTER_POLICY:-jsq}" = "jsq" ]; then
     ROUTER_SCRIPT="hpc/router_jsq.py"
 fi
 echo "[Control] Starting router ($ROUTER_SCRIPT) on port $ROUTER_PORT..."
