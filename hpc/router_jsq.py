@@ -13,29 +13,29 @@ registry_dir = ""
 
 
 async def health_check_loop():
-    """Poll /v1/models on every registered replica every 5s."""
+    """Poll /health on every registered replica every 5s."""
     global healthy_replicas
     timeout = aiohttp.ClientTimeout(total=2.0)
     async with aiohttp.ClientSession(timeout=timeout) as session:
         while True:
             current_healthy = []
-            if os.path.exists(registry_dir):
+            if os.path.isdir(registry_dir):
                 for fname in sorted(os.listdir(registry_dir)):
-                    if not fname.endswith(".addr"):
-                        continue
                     fpath = os.path.join(registry_dir, fname)
+                    if not os.path.isfile(fpath):
+                        continue
                     try:
                         with open(fpath, "r") as f:
                             endpoint = f.read().strip()
                         if not endpoint:
                             continue
-                        url = f"http://{endpoint}/v1/models"
+                        url = f"http://{endpoint}/health"
                         async with session.get(url) as resp:
                             if resp.status == 200:
                                 current_healthy.append(endpoint)
                     except Exception:
                         pass
-            healthy_replicas = current_healthy
+            healthy_replicas = sorted(list(set(current_healthy)))
             await asyncio.sleep(5.0)
 
 
