@@ -3,6 +3,7 @@
 
 Standard library only. Implements:
   POST /v1/chat/completions  streaming (SSE) or not; emits max_tokens fake tokens
+  POST /v1/completions       the same fake answer, for the trace replay (loadtest/replay_azure.py)
   GET  /health               200 OK
   GET  /metrics              vllm:num_requests_waiting, vllm:num_requests_running,
                              vllm:time_to_first_token_seconds histogram, process_cpu_seconds_total
@@ -93,7 +94,7 @@ def make_handler(state: State, args: argparse.Namespace) -> type[BaseHTTPRequest
                 self.send_plain(404, "not found")
 
         def do_POST(self) -> None:  # noqa: N802
-            if self.path != "/v1/chat/completions":
+            if self.path not in ("/v1/chat/completions", "/v1/completions"):  # same fake stream for both
                 self.send_plain(404, "not found")
                 return
             req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")

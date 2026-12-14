@@ -59,17 +59,18 @@ def pick_endpoint() -> str:
 
 
 async def proxy_handler(request: web.Request):
-    if not healthy_replicas:
-        return web.Response(status=503, text="No healthy vLLM replicas available")
-
-    endpoint = pick_endpoint()
-    active_requests[endpoint] = active_requests.get(endpoint, 0) + 1
-
-    target_url = f"http://{endpoint}{request.rel_url}"
+    # Read the body before counting the request against a replica: if the client hangs up here,
+    # nothing has been counted yet, so JSQ's in-flight counts cannot leak.
+    body = await request.read()
     headers = dict(request.headers)
     headers.pop("Host", None)
     headers.pop("Content-Length", None)
-    body = await request.read()
+
+    if not healthy_replicas:  # checked after the await above, so the list cannot empty before pick_endpoint
+        return web.Response(status=503, text="No healthy vLLM replicas available")
+    endpoint = pick_endpoint()
+    active_requests[endpoint] = active_requests.get(endpoint, 0) + 1
+    target_url = f"http://{endpoint}{request.rel_url}"
 
     timeout = aiohttp.ClientTimeout(total=120.0)
     client = request.app["client_session"]

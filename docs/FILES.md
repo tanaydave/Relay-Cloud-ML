@@ -14,6 +14,7 @@ Every file, 2 to 3 lines each. Claude Code keeps this updated.
 - `hpc/download_model.sh`: one time pull of the vLLM SIF and model weights into /scratch.
 - `hpc/relay_env.sh`: sourced by every HPC script. Loads `config/relay.env` and exports it so the Python autoscaler, router and replay see the settings; a setting given on the command line (for example `MAX_REPLICAS=3`) wins. Also names each run's results folder (`relay_run_dir`), so `control.sbatch` and `run_study.sh` always agree.
 - `hpc/control.sbatch`: one run on the CPU partition: empties the registry, starts the router (`ROUTER_POLICY` rr or jsq), the baseline replica, the autoscaler and the load generator, and writes `meta.json` with every setting. Strategies a, b, c, and c1 or c2 (Strategy C with horizon `C1_COLD_START_S` or `C2_COLD_START_S`).
+- `hpc/router_selftest.sh`: checks both HPC routers on a CPU node with two fake vLLM servers: replicas found, 20 streamed requests answered, and a request whose client gives up is dropped (in-flight counts back to 0). About 30 s, no GPU.
 - `hpc/run_study.sh`: submits a whole study as a chain of control jobs that run one at a time (`--dependency=singleton`); `azure_code` runs a, b, c1 and c2 on the Azure code trace. Skips runs that already have results.
 - `docs/RUN_ON_GCP.md`: GCP run guide from zero to teardown. GCP was tried, not used for results; see the note at its top.
 - `docs/VERIFY.md`: step by step verification. Part 1 (free local checks) applies to shared code; parts 2 and 3 are GCP only.
