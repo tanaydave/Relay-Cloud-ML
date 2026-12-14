@@ -47,6 +47,7 @@ def build_sharegpt_schedule(
         scheduled.append({
             "offset_s": round(t, 4),
             "prompt": item["prompt"],
+            "prompt_tokens": int(item["prompt_tokens"]),
             "generated_tokens": int(item["output_tokens"]),
         })
     return scheduled
@@ -101,7 +102,23 @@ async def send_one(
     })
 
 
-async def run_replay(trace_name: str, trace_path: Path, host: str, model_id: str, results_dir: Path) -> None:
+def check_lengths(requests: List[Dict[str, Any]], max_len: int) -> None:
+    """Stop before sending anything if a request's prompt plus answer would not fit in vLLM's --max-model-len.
+
+    vLLM rejects such a request with HTTP 400, which would show up as a failed request in the results.
+    Lengths are Qwen2.5 tokens counted when the dataset was prepared (prompt_tokens + generated_tokens).
+    """
+    totals = [int(r["prompt_tokens"]) + int(r["generated_tokens"]) for r in requests if "prompt_tokens" in r]
+    if len(totals) < len(requests):
+        raise SystemExit(f"[Replay] {len(requests) - len(totals)} requests have no prompt_tokens; cannot check lengths")
+    over = sum(t > max_len for t in totals)
+    print(f"[Replay] Length check: longest prompt + answer is {max(totals)} tokens; limit {max_len}; over the limit: {over}")
+    if over:
+        raise SystemExit(f"[Replay] {over} requests exceed {max_len} tokens; re-prepare the dataset with a lower --max-len")
+
+
+async def run_replay(trace_name: str, trace_path: Path, host: str, model_id: str, results_dir: Path,
+                     max_len: int) -> None:
     with gzip.open(trace_path, "rt", encoding="utf-8") as f:
         raw_items = [json.loads(line) for line in f if line.strip()]
 
@@ -111,6 +128,7 @@ async def run_replay(trace_name: str, trace_path: Path, host: str, model_id: str
         trace_requests = raw_items
 
     print(f"[Replay] Loaded {len(trace_requests)} requests from {trace_path.name}")
+    check_lengths(trace_requests, max_len)
     url = f"{host.rstrip('/')}/v1/completions"
     records: List[Dict[str, Any]] = []
 
@@ -142,13 +160,23 @@ def main() -> None:
     parser.add_argument("--host", type=str, default="http://127.0.0.1:8000", help="Target router or vLLM URL")
     parser.add_argument("--model-id", type=str, default=os.environ.get("MODEL_ID", "Qwen/Qwen2.5-1.5B-Instruct"))
     parser.add_argument("--results-dir", type=Path, default=Path(os.environ.get("RESULTS_DIR", ".")))
+    parser.add_argument("--max-len", type=int, default=int(os.environ.get("MAX_MODEL_LEN", 8192)),
+                        help="vLLM --max-model-len; stop if any prompt + answer is longer (default: MAX_MODEL_LEN, else 8192)")
+    parser.add_argument("--check-only", action="store_true", help="Run the length check and exit without sending")
     args = parser.parse_args()
 
     trace_path = args.trace_file or TRACE_FILES[args.trace]
     if not trace_path.exists():
         raise FileNotFoundError(f"Trace file not found: {trace_path}")
 
-    asyncio.run(run_replay(args.trace, trace_path, args.host, args.model_id, args.results_dir))
+    if args.check_only:
+        with gzip.open(trace_path, "rt", encoding="utf-8") as f:
+            raw_items = [json.loads(line) for line in f if line.strip()]
+        items = build_sharegpt_schedule(raw_items) if args.trace == "sharegpt" or "offset_s" not in raw_items[0] else raw_items
+        print(f"[Replay] Loaded {len(items)} requests from {trace_path.name}")
+        check_lengths(items, args.max_len)
+        return
+    asyncio.run(run_replay(args.trace, trace_path, args.host, args.model_id, args.results_dir, args.max_len))
 
 
 if __name__ == "__main__":

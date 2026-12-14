@@ -12,7 +12,7 @@
 #SBATCH --output=logs/vllm-%j.out
 
 set -euo pipefail
-source config/relay.env
+source hpc/relay_env.sh
 
 REGISTRY="${RELAY_SCRATCH}/registry"
 mkdir -p "$REGISTRY" logs
