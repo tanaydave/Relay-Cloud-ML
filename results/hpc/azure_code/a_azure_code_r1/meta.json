@@ -1,0 +1,32 @@
+{
+  "platform": "nyu_hpc_burst",
+  "study": "azure_code",
+  "strategy": "a",
+  "strategy_label": "a",
+  "pattern": "azure_code",
+  "repeat": 1,
+  "threshold": "",
+  "variant": "",
+  "model_id": "Qwen/Qwen2.5-7B-Instruct",
+  "start_time": "2026-12-14T21:41:36+00:00",
+  "end_time": "2026-12-14T22:01:49+00:00",
+  "git_commit": "3cabe3a8aba5eeb65432fbfc48482f1cbb8c36b6",
+  "settings": {
+    "MODEL_ID": "Qwen/Qwen2.5-7B-Instruct",
+    "MAX_MODEL_LEN": "8192",
+    "VLLM_TAG": "v0.6.3.post1",
+    "MIN_REPLICAS": "1",
+    "MAX_REPLICAS": "3",
+    "CHECK_INTERVAL_S": "15",
+    "SCALE_DOWN_WINDOW_S": "120",
+    "CPU_TARGET_PERCENT": "60",
+    "QUEUE_THRESHOLD": "5",
+    "TAP_SATURATION_THRESHOLD": "",
+    "TAP_EWMA_ALPHA": "",
+    "COLD_START_S": "180",
+    "ROUTER_POLICY": "rr",
+    "ROUTER_CANCEL_ON_DISCONNECT": "0",
+    "SLO_TTFT_S": "2",
+    "SLURM_JOB_ID": "78342"
+  }
+}
