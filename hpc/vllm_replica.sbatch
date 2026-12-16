@@ -36,6 +36,10 @@ if ! command -v singularity &>/dev/null && ! command -v apptainer &>/dev/null; t
 fi
 CONTAINER_CMD=$(command -v singularity || command -v apptainer)
 
+# Isolate outlines diskcache per Slurm job to prevent SQLite corruption across replicas
+export OUTLINES_CACHE_DIR="/tmp/outlines-${SLURM_JOB_ID}"
+mkdir -p "$OUTLINES_CACHE_DIR"
+
 # Launch vLLM server
 $CONTAINER_CMD exec --nv --bind "/scratch/${NETID}" "$HPC_SIF" \
   vllm serve "$HPC_MODEL_DIR" \
