@@ -10,6 +10,8 @@ healthy_replicas: List[str] = []
 active_requests: Dict[str, int] = {}
 replica_index = 0
 registry_dir = ""
+MAX_IN_FLIGHT = int(os.environ.get("JSQ_MAX_IN_FLIGHT", "280"))
+slot_cond: asyncio.Condition = None
 
 
 async def health_check_loop():
@@ -36,6 +38,9 @@ async def health_check_loop():
                     except Exception:
                         pass
             healthy_replicas = sorted(list(set(current_healthy)))
+            if slot_cond is not None:
+                async with slot_cond:
+                    slot_cond.notify_all()
             await asyncio.sleep(5.0)
 
 
@@ -57,12 +62,36 @@ def pick_endpoint() -> str:
     return min(ordered, key=lambda ep: active_requests.get(ep, 0))
 
 
+async def acquire_endpoint(timeout_s: float = 115.0) -> str:
+    """Wait for a healthy replica with < MAX_IN_FLIGHT requests, picking the shortest queue (JSQ)."""
+    deadline = time.monotonic() + timeout_s
+    async with slot_cond:
+        while True:
+            if healthy_replicas:
+                ep = pick_endpoint()
+                if MAX_IN_FLIGHT <= 0 or active_requests.get(ep, 0) < MAX_IN_FLIGHT:
+                    active_requests[ep] = active_requests.get(ep, 0) + 1
+                    return ep
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                if not healthy_replicas:
+                    return ""
+                ep = pick_endpoint()
+                active_requests[ep] = active_requests.get(ep, 0) + 1
+                return ep
+            try:
+                await asyncio.wait_for(slot_cond.wait(), timeout=min(remaining, 1.0))
+            except asyncio.TimeoutError:
+                pass
+
+
 async def proxy_handler(request: web.Request):
     if not healthy_replicas:
         return web.Response(status=503, text="No healthy vLLM replicas available")
 
-    endpoint = pick_endpoint()
-    active_requests[endpoint] = active_requests.get(endpoint, 0) + 1
+    endpoint = await acquire_endpoint()
+    if not endpoint:
+        return web.Response(status=503, text="No healthy vLLM replicas available")
 
     target_url = f"http://{endpoint}{request.rel_url}"
     headers = dict(request.headers)
@@ -74,38 +103,39 @@ async def proxy_handler(request: web.Request):
     client = request.app["client_session"]
 
     try:
-        req = client.request(
+        async with client.request(
             method=request.method,
             url=target_url,
             headers=headers,
             data=body,
             timeout=timeout
-        )
-        upstream_resp = await req
+        ) as upstream_resp:
+            response = web.StreamResponse(
+                status=upstream_resp.status,
+                reason=upstream_resp.reason,
+                headers={
+                    k: v for k, v in upstream_resp.headers.items()
+                    if k.lower() not in ("content-length", "content-encoding", "transfer-encoding")
+                }
+            )
+            await response.prepare(request)
 
-        response = web.StreamResponse(
-            status=upstream_resp.status,
-            reason=upstream_resp.reason,
-            headers={
-                k: v for k, v in upstream_resp.headers.items()
-                if k.lower() not in ("content-length", "content-encoding", "transfer-encoding")
-            }
-        )
-        await response.prepare(request)
+            async for chunk in upstream_resp.content.iter_any():
+                await response.write(chunk)
 
-        async for chunk in upstream_resp.content.iter_any():
-            await response.write(chunk)
-
-        await response.write_eof()
-        upstream_resp.close()
-        return response
+            await response.write_eof()
+            return response
     except Exception as e:
         return web.Response(status=502, text=f"Bad Gateway: {str(e)}")
     finally:
         active_requests[endpoint] = max(0, active_requests.get(endpoint, 1) - 1)
+        async with slot_cond:
+            slot_cond.notify(1)
 
 
 async def on_startup(app: web.Application):
+    global slot_cond
+    slot_cond = asyncio.Condition()
     connector = aiohttp.TCPConnector(limit=0)
     app["client_session"] = aiohttp.ClientSession(connector=connector)
     app["checker_task"] = asyncio.create_task(health_check_loop())
