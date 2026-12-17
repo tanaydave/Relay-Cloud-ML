@@ -15,6 +15,7 @@ timeseries_records: List[Dict[str, float]] = []
 events_records: List[Dict] = []
 managed_jobs: Dict[str, Dict] = {}  # job_id -> {submit_time, start_time, registry_time, healthy_time}
 past_jobs: Dict[str, Dict] = {}     # jobs cancelled or gone from squeue, kept for events.json
+held_counts: Dict[str, int] = {}    # times each replica job was found held by Slurm
 last_scale_down_time = 0.0
 
 
@@ -29,7 +30,7 @@ def log_event(event_type: str, job_id: str, detail: str = ""):
     print(f"[Autoscaler Event] {event_type} - Job: {job_id} {detail}")
 
 
-def submit_replica() -> Optional[str]:
+def submit_replica(detail: str = "") -> Optional[str]:
     cmd = ["sbatch", "--export=ALL", "hpc/vllm_replica.sbatch"]
     if os.environ.get("RELAY_REPLICA_JOB_NAME"):  # set by control.sbatch, so cleanup cancels only this run's replicas
         cmd[1:1] = [f"--job-name={os.environ['RELAY_REPLICA_JOB_NAME']}"]
@@ -46,7 +47,7 @@ def submit_replica() -> Optional[str]:
                 "registry_time": None,
                 "healthy_time": None
             }
-            log_event("SCALE_UP_SUBMIT", job_id)
+            log_event("SCALE_UP_SUBMIT", job_id, detail)
             return job_id
     except Exception as e:
         print(f"[Autoscaler] Failed to submit replica: {e}")
@@ -64,18 +65,40 @@ def cancel_replica(job_id: str):
         print(f"[Autoscaler] Failed to cancel job {job_id}: {e}")
 
 
+def unhold_replica(job_id: str, reason: str):
+    # Burst can fail to start a job on a GPU node that is still booting and then hold it
+    # ("user env retrieval failed requeued held"); a held job never starts and would block scale ups.
+    # First time: release it. If release is refused or it is held again: cancel it and submit a new one.
+    held_counts[job_id] = held_counts.get(job_id, 0) + 1
+    if held_counts[job_id] == 1:
+        res = subprocess.run(["scontrol", "release", job_id], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if res.returncode == 0:
+            log_event("JOB_HELD_RELEASED", job_id, reason)
+            return
+    log_event("JOB_HELD_REPLACED", job_id, reason)
+    subprocess.run(["scancel", job_id], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if job_id in managed_jobs:
+        past_jobs[job_id] = {**managed_jobs.pop(job_id), "end_time": time.time()}
+    submit_replica(detail=f"replaces held job {job_id}")
+
+
 def update_job_states(registry_dir: str):
     # Check squeue for start_time, and forget jobs that have left the queue (failed, timed out, cancelled),
     # so a dead job no longer counts toward MAX_REPLICAS and blocks scale ups.
     try:
         user = os.environ.get("USER", os.environ.get("NETID", ""))
-        res = subprocess.run(["squeue", "-h", "-u", user, "-o", "%i %T"], stdout=subprocess.PIPE, text=True)
+        res = subprocess.run(["squeue", "-h", "-u", user, "-o", "%i %T %r"], stdout=subprocess.PIPE, text=True)
         queued: Dict[str, str] = {}
+        reasons: Dict[str, str] = {}
         for line in res.stdout.strip().splitlines():
-            parts = line.split()
+            parts = line.split(maxsplit=2)
             if len(parts) >= 2:
                 queued[parts[0]] = parts[1]
-        for jid, state in queued.items():
+                reasons[parts[0]] = parts[2] if len(parts) == 3 else ""
+        for jid, state in list(queued.items()):
+            if state == "PENDING" and jid in managed_jobs and "held" in reasons[jid].lower():
+                unhold_replica(jid, reasons[jid])
+                continue
             if state == "RUNNING" and jid in managed_jobs and managed_jobs[jid]["start_time"] is None:
                 managed_jobs[jid]["start_time"] = time.time()
                 log_event("JOB_START_RUNNING", jid)

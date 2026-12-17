@@ -99,14 +99,38 @@ cleanup() {
 trap cleanup EXIT
 
 # 2. Start initial baseline replica (1 GPU)
+submit_baseline() {
+  BASE_JOB=$(sbatch --parsable --export=ALL --job-name="$RELAY_REPLICA_JOB_NAME" hpc/vllm_replica.sbatch | cut -d';' -f1)
+  BASE_HELD=0
+  echo "Submitted batch job ${BASE_JOB}"
+}
+
+# Burst can fail to start a job on a GPU node that is still booting and then hold it
+# ("user env retrieval failed requeued held"); a held job never starts on its own.
+# First time: release it. If release is refused or it is held again: cancel it and submit a new one.
+unhold_baseline() {
+  local reason
+  reason=$(squeue -h -j "$BASE_JOB" -o "%r" 2>/dev/null || true)
+  echo "$reason" | grep -qi "held" || return 0
+  BASE_HELD=$((BASE_HELD + 1))
+  if [ "$BASE_HELD" -eq 1 ] && scontrol release "$BASE_JOB" 2>/dev/null; then
+    echo "[Control] Baseline replica ${BASE_JOB} was held (${reason}); released it"
+  else
+    echo "[Control] Baseline replica ${BASE_JOB} is held (${reason}); cancelling it and submitting a new one"
+    scancel "$BASE_JOB" 2>/dev/null || true
+    submit_baseline
+  fi
+}
+
 echo "[Control] Submitting initial baseline replica..."
-sbatch --export=ALL --job-name="$RELAY_REPLICA_JOB_NAME" hpc/vllm_replica.sbatch
+submit_baseline
 
 # Wait for 1 healthy replica in router, at most BASELINE_TIMEOUT_S
 BASELINE_TIMEOUT_S="${BASELINE_TIMEOUT_S:-2400}"
 echo "[Control] Waiting up to ${BASELINE_TIMEOUT_S} s for 1 replica to be healthy in router..."
 WAIT_START=$(date +%s)
 while true; do
+  unhold_baseline
   STATUS=$(curl -s "http://127.0.0.1:${ROUTER_PORT}/router/status" || echo '{"count": 0}')
   COUNT=$(echo "$STATUS" | python3 -c "import sys, json; print(json.load(sys.stdin).get('count', 0))" 2>/dev/null || echo 0)
   if [ "$COUNT" -ge 1 ]; then
