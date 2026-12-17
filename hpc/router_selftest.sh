@@ -36,7 +36,7 @@ mock_running() {
 }
 send() {  # send <router port> <max_tokens> <curl max time> <output file> [timing file]
   local timing="${5:-/dev/null}"
-  date +%s.%N > "$timing.launch" 2>/dev/null || true
+  if [ "$timing" != "/dev/null" ]; then date +%s.%N > "$timing.launch"; fi
   curl -s -N --max-time "$3" -H 'Content-Type: application/json' -w '%{time_starttransfer}' -o "$4" \
     -d "{\"model\": \"m\", \"prompt\": \"hello\", \"max_tokens\": $2, \"stream\": true, \"ignore_eos\": true}" \
     "http://127.0.0.1:$1/v1/completions" > "$timing" 2>/dev/null || true
