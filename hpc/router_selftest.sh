@@ -8,7 +8,7 @@
 #   5. a waiting request whose client gives up leaves the queue, and no slot is lost
 #   6. a replica that joins later gets the lowest score and takes the new requests
 #   7. the router reads each replica's KV cache use
-# Usage (repo root, venv active; about 90 s): bash hpc/router_selftest.sh
+# Usage (repo root, venv active; about 2 minutes): bash hpc/router_selftest.sh
 # Prints PASS or FAIL per check; exit code 0 only if everything passed. Never touches the real registry.
 set -euo pipefail
 if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then sed -n '2,12p' "$0"; exit 0; fi
@@ -139,11 +139,13 @@ check "score: a waiting request whose client gives up leaves the queue (queued $
 check "score: no slot lost after the queue drains (in flight $inflight; want 0)" "$([ "$inflight" = "0" ] && echo 1 || echo 0)"
 kill "$RP" 2>/dev/null || true
 
-# 6 and 7. Default settings; a third replica joins later and must win the next requests.
+# 6 and 7. A third replica joins after the first two are no longer new, and must win the next requests.
+#    The bonus window is 20 s here (120 s in runs) so the first two age out quickly: a fresh router sees every
+#    replica as new, which is why the old ones must age before the third joins.
 PORT=$((PORT + 1))
-start_router score "$PORT"
+start_router score "$PORT" C2_NEW_WINDOW_S=20
 wait_count "$PORT" 2 > /dev/null
-sleep 2
+sleep 21
 start_mock "$M3"
 check "score: router sees the replica that joined later" "$(wait_count "$PORT" 3)"
 new_lowest=$(json_get "$PORT" "int(min(d['scores'], key=d['scores'].get) == '127.0.0.1:$M3')")
