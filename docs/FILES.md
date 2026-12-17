@@ -4,6 +4,7 @@ Every file, 2 to 3 lines each. Claude Code keeps this updated.
 
 - `CLAUDE.md`: project rules for Claude Code. Scope, layout, experiment spec, conventions, safety rules.
 - `README.md`: overview and where to start.
+- `TODO_REMAINING.md`: what is left before the Dec 18 deadline (merge, 1 hour runs, analysis, report), with the commands to run; replaces the older `TODO.md`.
 - `config/relay.env.example`: every setting for GCP and Torch. Copy to `config/relay.env`, which is never committed.
 - `k8s/vllm.yaml`: vLLM Deployment and Service on L4 GPU nodes. A template filled with envsubst.
 - `k8s/vllm-servicemonitor.yaml`: tells Prometheus to scrape vLLM metrics every 15 s.
