@@ -14,6 +14,7 @@ import requests
 timeseries_records: List[Dict[str, float]] = []
 events_records: List[Dict] = []
 managed_jobs: Dict[str, Dict] = {}  # job_id -> {submit_time, start_time, registry_time, healthy_time}
+past_jobs: Dict[str, Dict] = {}     # jobs cancelled or gone from squeue, kept for events.json
 last_scale_down_time = 0.0
 
 
@@ -30,6 +31,8 @@ def log_event(event_type: str, job_id: str, detail: str = ""):
 
 def submit_replica() -> Optional[str]:
     cmd = ["sbatch", "--export=ALL", "hpc/vllm_replica.sbatch"]
+    if os.environ.get("RELAY_REPLICA_JOB_NAME"):  # set by control.sbatch, so cleanup cancels only this run's replicas
+        cmd[1:1] = [f"--job-name={os.environ['RELAY_REPLICA_JOB_NAME']}"]
     try:
         res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
         # Parse: Submitted batch job 123456
@@ -56,26 +59,32 @@ def cancel_replica(job_id: str):
         subprocess.run(cmd, check=True)
         log_event("SCALE_DOWN_CANCEL", job_id)
         if job_id in managed_jobs:
-            managed_jobs.pop(job_id, None)
+            past_jobs[job_id] = {**managed_jobs.pop(job_id), "end_time": time.time()}
     except Exception as e:
         print(f"[Autoscaler] Failed to cancel job {job_id}: {e}")
 
 
 def update_job_states(registry_dir: str):
-    # Check squeue for start_time
+    # Check squeue for start_time, and forget jobs that have left the queue (failed, timed out, cancelled),
+    # so a dead job no longer counts toward MAX_REPLICAS and blocks scale ups.
     try:
-        user = os.environ.get("USER", os.environ.get("NETID", "mp7264"))
-        res = subprocess.run(["squeue", "-u", user, "-o", "%i %T"], stdout=subprocess.PIPE, text=True)
-        running_jobs = set()
-        for line in res.stdout.strip().splitlines()[1:]:
+        user = os.environ.get("USER", os.environ.get("NETID", ""))
+        res = subprocess.run(["squeue", "-h", "-u", user, "-o", "%i %T"], stdout=subprocess.PIPE, text=True)
+        queued: Dict[str, str] = {}
+        for line in res.stdout.strip().splitlines():
             parts = line.split()
             if len(parts) >= 2:
-                jid, state = parts[0], parts[1]
-                if state == "RUNNING" and jid in managed_jobs:
-                    if managed_jobs[jid]["start_time"] is None:
-                        managed_jobs[jid]["start_time"] = time.time()
-                        log_event("JOB_START_RUNNING", jid)
-                running_jobs.add(jid)
+                queued[parts[0]] = parts[1]
+        for jid, state in queued.items():
+            if state == "RUNNING" and jid in managed_jobs and managed_jobs[jid]["start_time"] is None:
+                managed_jobs[jid]["start_time"] = time.time()
+                log_event("JOB_START_RUNNING", jid)
+        if res.returncode == 0:
+            now = time.time()
+            for jid in list(managed_jobs):
+                if jid not in queued and now - managed_jobs[jid]["submit_time"] > 60:
+                    past_jobs[jid] = {**managed_jobs.pop(jid), "end_time": now}
+                    log_event("JOB_GONE", jid, "no longer in squeue")
     except Exception:
         pass
 
@@ -99,6 +108,9 @@ def scrape_metrics(healthy_endpoints: List[str]) -> Dict[str, float]:
         try:
             r = requests.get(url, timeout=2.0)
             if r.status_code == 200:
+                # vLLM renamed vllm:gpu_cache_usage_perc to vllm:kv_cache_usage_perc; some versions publish both.
+                # Use the new name when present so one replica is never counted twice.
+                kv_name = "kv_cache_usage_perc" if "kv_cache_usage_perc" in r.text else "gpu_cache_usage_perc"
                 for line in r.text.splitlines():
                     if "num_requests_waiting" in line and not line.startswith("#"):
                         val = float(line.split()[-1])
@@ -106,7 +118,7 @@ def scrape_metrics(healthy_endpoints: List[str]) -> Dict[str, float]:
                     elif "num_requests_running" in line and not line.startswith("#"):
                         val = float(line.split()[-1])
                         total_running += val
-                    elif "gpu_cache_usage_perc" in line and not line.startswith("#"):
+                    elif kv_name in line and not line.startswith("#"):
                         val = float(line.split()[-1])
                         total_kv_cache_perc += val
                     elif "process_cpu_seconds_total" in line and not line.startswith("#"):
@@ -123,16 +135,30 @@ def scrape_metrics(healthy_endpoints: List[str]) -> Dict[str, float]:
     }
 
 
+def router_queued(router_url: str) -> float:
+    """Requests waiting in the router's own queue (the C2 router); 0 for the round robin router."""
+    if not router_url:
+        return 0.0
+    try:
+        r = requests.get(f"{router_url}/router/status", timeout=2.0)
+        return float(r.json().get("queued", 0) or 0)
+    except Exception:
+        return 0.0
+
+
 def main():
     global last_scale_down_time
     parser = argparse.ArgumentParser(description="Relay HPC Autoscaler")
     parser.add_argument("--strategy", choices=["a", "b", "c", "none"], default="b", help="Autoscaling strategy (a=CPU, b=Queue, c=TAP-Scale)")
     parser.add_argument("--threshold", type=float, default=None, help="Threshold value (queue or cpu %)")
     parser.add_argument("--results-dir", type=str, default=".", help="Directory to save output timeseries.csv")
+    parser.add_argument("--cold-start-s", type=float, default=float(os.environ.get("COLD_START_S", 180.0)),
+                        help="Strategy C prediction horizon in seconds (default: COLD_START_S, else 180)")
     args = parser.parse_args()
 
-    netid = os.environ.get("NETID", os.environ.get("USER", "mp7264"))
-    registry_dir = os.environ.get("RELAY_SCRATCH", f"/scratch/{netid}/relay") + "/registry"
+    netid = os.environ.get("NETID", os.environ.get("USER", ""))
+    registry_dir = os.environ.get("REGISTRY") or (os.environ.get("RELAY_SCRATCH", f"/scratch/{netid}/relay") + "/registry")
+    router_url = os.environ.get("ROUTER_URL", "")
 
     check_interval = int(os.environ.get("CHECK_INTERVAL_S", 15))
     scale_down_window = int(os.environ.get("SCALE_DOWN_WINDOW_S", 120))
@@ -142,10 +168,12 @@ def main():
     cpu_target = args.threshold or float(os.environ.get("CPU_TARGET_PERCENT", 60.0))
     queue_threshold = args.threshold or float(os.environ.get("QUEUE_THRESHOLD", 5.0))
     tap_threshold = args.threshold or float(os.environ.get("TAP_SATURATION_THRESHOLD", 0.80))
-    t_cold_s = float(os.environ.get("COLD_START_S", 180.0))
+    t_cold_s = args.cold_start_s
     ewma_alpha = float(os.environ.get("TAP_EWMA_ALPHA", 0.35))
 
-    print(f"[Autoscaler] Strategy: {args.strategy.upper()} | Min: {min_replicas} | Max: {max_replicas} | Interval: {check_interval}s")
+    print(f"[Autoscaler] Strategy: {args.strategy.upper()} | Min: {min_replicas} | Max: {max_replicas} | Interval: {check_interval}s"
+          f" | Scale down window: {scale_down_window}s | CPU target: {cpu_target}% | Queue threshold: {queue_threshold}"
+          f" | C threshold: {tap_threshold} | C horizon: {t_cold_s}s | C EWMA alpha: {ewma_alpha}")
 
     last_cpu_seconds = 0.0
     last_scrape_time = time.time()
@@ -167,14 +195,15 @@ def main():
         os.makedirs(args.results_dir, exist_ok=True)
         ts_path = os.path.join(args.results_dir, "timeseries.csv")
         with open(ts_path, "w", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=["time", "replicas_ready", "waiting", "running", "cpu", "gpu_nodes", "p95_ttft"])
+            writer = csv.DictWriter(f, fieldnames=["time", "replicas_ready", "waiting", "running", "cpu", "gpu_nodes",
+                                                   "p95_ttft", "kv_cache", "router_queued"])
             writer.writeheader()
             writer.writerows(timeseries_records)
         print(f"[Autoscaler] Saved {len(timeseries_records)} records to {ts_path}")
 
         events_path = os.path.join(args.results_dir, "events.json")
         with open(events_path, "w") as f:
-            json.dump({"events": events_records, "jobs": managed_jobs}, f, indent=2)
+            json.dump({"events": events_records, "jobs": {**past_jobs, **managed_jobs}}, f, indent=2)
         print(f"[Autoscaler] Saved timeline events to {events_path}")
         sys.exit(0)
 
@@ -209,6 +238,11 @@ def main():
 
         num_ready = len(healthy_endpoints)
         metrics = scrape_metrics(healthy_endpoints)
+        # Requests waiting in the router count as waiting too: in the original runs every waiting request sat
+        # inside vLLM; the C2 router holds some itself, and B and C must still see them.
+        queued_in_router = router_queued(router_url)
+        metrics["waiting_vllm"] = metrics["waiting"]
+        metrics["waiting"] += queued_in_router
         now = time.time()
 
         # Calculate CPU percent rate
@@ -222,11 +256,13 @@ def main():
         timeseries_records.append({
             "time": round(now, 2),
             "replicas_ready": num_ready,
-            "waiting": metrics["waiting"],
+            "waiting": metrics["waiting_vllm"],
             "running": metrics["running"],
             "cpu": round(cpu_percent, 2),
             "gpu_nodes": num_ready,
-            "p95_ttft": 0.0
+            "p95_ttft": 0.0,
+            "kv_cache": round(metrics["kv_cache_perc"] / num_ready, 4) if num_ready > 0 else 0.0,
+            "router_queued": queued_in_router,
         })
 
         # Autoscaling Logic (Same math as Kubernetes HPA / KEDA)
