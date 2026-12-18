@@ -3,343 +3,747 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Relay — Live A vs B vs C Comparison Monitor</title>
+  <title>Relay 3D — Data Center &amp; Fiber Telemetry</title>
   <style>
-    :root {
-      --bg: #0b0f17;
-      --panel: #131a26;
-      --border: #232f45;
-      --text: #e6edf7;
-      --muted: #8b9bb4;
-      --green: #22c55e;
-      --amber: #f59e0b;
-      --blue: #3b82f6;
-      --red: #ef4444;
-    }
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
-      background: var(--bg);
-      color: var(--text);
-      padding: 20px;
-      line-height: 1.4;
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+      background: #0b1120;
+      color: #e2e8f0;
     }
-    header {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 16px;
-      padding-bottom: 16px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 16px;
+    #scene { position: fixed; inset: 0; }
+
+    .hud-top {
+      position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 10px;
+      background: rgba(15, 23, 42, 0.85);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      padding: 8px 16px; border-radius: 999px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+      z-index: 20;
     }
-    .title h1 { font-size: 20px; font-weight: 700; }
-    .title p { font-size: 12px; color: var(--muted); }
-    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-    select, button {
-      background: var(--panel);
-      color: var(--text);
-      border: 1px solid var(--border);
-      padding: 8px 12px;
-      border-radius: 6px;
-      font-size: 13px;
-      cursor: pointer;
+    .hud-title { font-weight: 700; font-size: 13px; color: #f8fafc; padding-right: 4px; }
+    .hud-top button, .hud-top select {
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      background: #1e293b; color: #f8fafc;
+      padding: 6px 12px; border-radius: 999px;
+      font-size: 12px; font-weight: 600; cursor: pointer;
     }
-    button:hover { border-color: var(--blue); }
-    button.primary { background: var(--blue); border-color: var(--blue); font-weight: 600; }
-    .scrubber-bar {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      padding: 10px 16px;
-      border-radius: 8px;
-      margin-bottom: 16px;
+    .hud-top button.play {
+      background: #10b981; color: #022c22; border-color: #10b981; padding: 6px 16px;
     }
-    .scrubber-bar input[type="range"] { flex: 1; accent-color: var(--blue); }
-    .grid-3 {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 14px;
-      margin-bottom: 16px;
+    .time-pill {
+      font-family: ui-monospace, monospace; font-size: 12px; font-weight: 700;
+      color: #38bdf8; min-width: 90px; text-align: center;
     }
-    @media (max-width: 1000px) { .grid-3 { grid-template-columns: 1fr; } }
-    .card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 14px;
+
+    .hud-bottom {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+      width: min(880px, 92vw);
+      display: flex; flex-direction: column; gap: 8px;
+      background: rgba(15, 23, 42, 0.88);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      padding: 10px 18px; border-radius: 16px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+      z-index: 20;
     }
-    .card h2 {
-      font-size: 13px;
-      color: var(--muted);
-      text-transform: uppercase;
-      margin-bottom: 10px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
+    .prog-row { display: flex; align-items: center; gap: 12px; width: 100%; }
+    .prog-track {
+      position: relative; flex: 1; height: 8px;
+      background: #1e293b; border-radius: 999px; cursor: pointer;
     }
-    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
-    .stat-row {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 8px;
-      margin-bottom: 10px;
-      font-size: 12px;
+    .prog-fill {
+      position: absolute; left: 0; top: 0; bottom: 0; width: 0%;
+      background: linear-gradient(90deg, #38bdf8, #10b981);
+      border-radius: 999px; pointer-events: none;
     }
-    .stat { background: #0e141f; padding: 8px; border-radius: 6px; }
-    .stat .l { color: var(--muted); font-size: 10px; text-transform: uppercase; }
-    .stat .v { font-size: 16px; font-weight: 700; margin-top: 2px; }
-    .gpu-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
-      gap: 6px;
+    .prog-thumb {
+      position: absolute; top: 50%; left: 0%; transform: translate(-50%, -50%);
+      width: 14px; height: 14px; border-radius: 50%;
+      background: #f8fafc; box-shadow: 0 0 10px rgba(56, 189, 248, 0.8);
+      pointer-events: none;
     }
-    .gpu-slot {
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 8px 4px;
-      text-align: center;
-      background: #0e141f;
-      font-size: 10px;
+    .prog-tick {
+      position: absolute; top: -2px; width: 2px; height: 12px;
+      background: rgba(245, 158, 11, 0.7); border-radius: 2px; pointer-events: none;
     }
-    .gpu-slot.ready { border-color: var(--green); background: rgba(34, 197, 94, 0.12); color: var(--green); }
-    .gpu-slot.starting {
-      border-color: var(--amber);
-      background: rgba(245, 158, 11, 0.15);
-      color: var(--amber);
-      animation: pulse 1.3s infinite;
+    .meta-row {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 11px; color: #94a3b8;
     }
-    .gpu-slot.idle { color: var(--muted); opacity: 0.45; }
-    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
-    canvas { width: 100%; height: 210px; display: block; }
-    .legend { font-size: 11px; color: var(--muted); display: flex; gap: 12px; }
+    .legend { display: flex; gap: 14px; }
+    .legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+    .zone-badge {
+      position: fixed; top: 68px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      padding: 6px 14px; border-radius: 999px;
+      font-size: 12px; font-weight: 600;
+      z-index: 15; cursor: pointer;
+      transition: border-color 0.15s ease;
+    }
+    .zone-badge:hover { border-color: #38bdf8; }
+    .zone-left { left: 20px; color: #c084fc; }
+    .zone-right { right: 20px; color: #38bdf8; }
+
+    /* Popup Monitor Modal (opened by clicking the 3D operator/monitor next to a run) */
+    .monitor-popup {
+      position: fixed;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%) scale(0.95);
+      width: min(760px, 92vw);
+      background: rgba(15, 23, 42, 0.96);
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 14px;
+      padding: 18px 20px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+      z-index: 40;
+      display: none;
+    }
+    .monitor-popup.open { display: block; transform: translate(-50%, -50%) scale(1); }
+    .popup-head {
+      display: flex; justify-content: space-between; align-items: center;
+      padding-bottom: 10px; margin-bottom: 12px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    .popup-head h2 { font-size: 15px; font-weight: 700; }
+    .close-btn {
+      background: #1e293b; color: #e2e8f0; border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 12px;
+    }
+    .popup-grid {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px;
+    }
+    .p-card {
+      background: #0b1120; border: 1px solid rgba(148, 163, 184, 0.16);
+      border-radius: 8px; padding: 10px;
+    }
+    .p-card h4 { font-size: 12px; margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
+    .p-stat { font-size: 11px; color: #94a3b8; display: flex; justify-content: space-between; margin-top: 3px; }
+    .p-stat b { color: #f8fafc; font-family: ui-monospace, monospace; }
+    .popup-charts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    canvas.p-chart { width: 100%; height: 150px; background: #0b1120; border-radius: 8px; border: 1px solid rgba(148, 163, 184, 0.16); }
   </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
 </head>
 <body>
-  <header>
-    <div class="title">
-      <h1>Relay — Live Strategy A vs B vs C Monitor</h1>
-      <p>Synchronized replay of CPU HPA (A) vs Queue/KEDA (B) vs Relay (C) with cold-start tracking</p>
-    </div>
-    <div class="controls">
-      <select id="benchSelect">
-        <option value="azure">Azure Conv (a/b/c_azure_conv_r1)</option>
-        <option value="sharegpt">ShareGPT (a/b/c_sharegpt_r1)</option>
-      </select>
-      <button id="playBtn" class="primary">Play</button>
-      <button id="resetBtn">Reset</button>
-      <select id="speedSelect">
-        <option value="1">1x</option>
-        <option value="2">2x</option>
-        <option value="5" selected>5x</option>
-        <option value="10">10x</option>
-        <option value="20">20x</option>
-      </select>
-    </div>
-  </header>
+  <div id="scene"></div>
 
-  <div class="scrubber-bar">
-    <span id="timeLabel">0s / 0s</span>
-    <input type="range" id="scrubber" min="0" max="100" value="0" />
+  <div class="hud-top">
+    <span class="hud-title">Relay 3D Data Center</span>
+    <button id="playBtn" class="play">Play</button>
+    <button id="resetBtn">Reset</button>
+    <button id="camResetBtn">Reset View</button>
+    <select id="speedSelect">
+      <option value="1">1x</option>
+      <option value="3">3x</option>
+      <option value="5" selected>5x</option>
+      <option value="10">10x</option>
+      <option value="20">20x</option>
+    </select>
+    <span class="time-pill" id="timeLabel">00:00 / 00:00</span>
   </div>
 
-  <!-- 3-way live GPU & KPI cards -->
-  <div class="grid-3" id="stratCards"></div>
+  <div class="zone-badge zone-left" id="badgeLeft">Left Bay: ShareGPT · Open Monitor</div>
+  <div class="zone-badge zone-right" id="badgeRight">Right Bay: Azure Conv · Open Monitor</div>
 
-  <!-- 3-way synchronized comparison charts -->
-  <div class="grid-3">
-    <div class="card">
-      <h2>
-        <span>Ready Replicas Over Time</span>
-        <span class="legend">
-          <span><span class="dot" style="background:var(--red)"></span>A</span>
-          <span><span class="dot" style="background:var(--amber)"></span>B</span>
-          <span><span class="dot" style="background:var(--green)"></span>C</span>
-        </span>
-      </h2>
-      <canvas id="chartReplicas"></canvas>
+  <div class="hud-bottom">
+    <div class="prog-row">
+      <div class="prog-track" id="progTrack">
+        <div class="prog-fill" id="progFill"></div>
+        <div class="prog-thumb" id="progThumb"></div>
+      </div>
     </div>
-    <div class="card">
-      <h2>
-        <span>Waiting Queue Depth</span>
-        <span class="legend">
-          <span><span class="dot" style="background:var(--red)"></span>A</span>
-          <span><span class="dot" style="background:var(--amber)"></span>B</span>
-          <span><span class="dot" style="background:var(--green)"></span>C</span>
-        </span>
-      </h2>
-      <canvas id="chartQueue"></canvas>
-    </div>
-    <div class="card">
-      <h2>
-        <span>p95 TTFT (seconds)</span>
-        <span class="legend">
-          <span><span class="dot" style="background:var(--red)"></span>A</span>
-          <span><span class="dot" style="background:var(--amber)"></span>B</span>
-          <span><span class="dot" style="background:var(--green)"></span>C</span>
-        </span>
-      </h2>
-      <canvas id="chartTtft"></canvas>
+    <div class="meta-row">
+      <div class="legend">
+        <span><i class="dot" style="background:#f43f5e"></i>A · CPU HPA</span>
+        <span><i class="dot" style="background:#f59e0b"></i>B · Queue/KEDA</span>
+        <span><i class="dot" style="background:#10b981"></i>C · Relay</span>
+        <span><i class="dot" style="background:#38bdf8"></i>Requests</span>
+      </div>
+      <span>Drag: Orbit · Scroll: Zoom · Click Operator: Monitor</span>
     </div>
   </div>
 
-  <script>
+  <!-- Interactive Popup Monitor -->
+  <div class="monitor-popup" id="monitorPopup">
+    <div class="popup-head">
+      <h2 id="popupTitle">Cluster Monitor</h2>
+      <button class="close-btn" id="closePopup">Close</button>
+    </div>
+    <div class="popup-grid" id="popupCards"></div>
+    <div class="popup-charts">
+      <canvas class="p-chart" id="popChartRep"></canvas>
+      <canvas class="p-chart" id="popChartQ"></canvas>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+    import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+    import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+
     const STRATEGIES = [
-      { key: "a", label: "Strategy A (CPU HPA)", color: "#ef4444" },
-      { key: "b", label: "Strategy B (Queue/KEDA)", color: "#f59e0b" },
-      { key: "c", label: "Strategy C (Relay)", color: "#22c55e" }
+      { key: "a", label: "Strategy A (CPU HPA)", color: 0xf43f5e, hex: "#f43f5e" },
+      { key: "b", label: "Strategy B (Queue/KEDA)", color: 0xf59e0b, hex: "#f59e0b" },
+      { key: "c", label: "Strategy C (Relay)", color: 0x10b981, hex: "#10b981" }
     ];
 
-    let runs = {};
-    let duration = 0;
+    // --- Three.js Data Center Scene ---
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1120);
+    scene.fog = new THREE.Fog(0x0b1120, 65, 160);
+
+    const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 300);
+    camera.position.set(0, 28, 44);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    document.getElementById("scene").appendChild(renderer.domElement);
+
+    // Cinematic HDR Bloom Post-Processing
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.75, // strength
+      0.45, // radius
+      0.25  // threshold
+    );
+    composer.addPass(bloomPass);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.maxPolarAngle = Math.PI / 2.08;
+
+    // Studio Server Room Lighting
+    scene.add(new THREE.HemisphereLight(0x94a3b8, 0x0f172a, 0.9));
+    const keyLight = new THREE.DirectionalLight(0xe0f2fe, 1.4);
+    keyLight.position.set(22, 42, 24);
+    keyLight.castShadow = true;
+    scene.add(keyLight);
+
+    // Raised Data Center Floor + Subtle Grid
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(140, 90),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.4 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const grid = new THREE.GridHelper(140, 56, 0x1e293b, 0x1e293b);
+    grid.position.y = 0.02;
+    scene.add(grid);
+
+    // Build sleek Glass GPU Monolith with glowing inner compute core & orbital ring
+    function createServerRack() {
+      const group = new THREE.Group();
+
+      // Translucent smoked-glass monolith shell
+      const frame = new THREE.Mesh(
+        new THREE.BoxGeometry(1.75, 3.8, 1.75),
+        new THREE.MeshPhysicalMaterial({
+          color: 0x0f172a, metalness: 0.1, roughness: 0.15,
+          transparent: true, opacity: 0.55, transmission: 0.4
+        })
+      );
+      frame.position.y = 1.9;
+      group.add(frame);
+
+      // Glowing inner compute core
+      const ledMat = new THREE.MeshBasicMaterial({ color: 0x10b981 });
+      const core = new THREE.Mesh(new THREE.BoxGeometry(0.65, 3.1, 0.65), ledMat);
+      core.position.y = 1.9;
+      group.add(core);
+
+      // Orbital status ring on top
+      const fan = new THREE.Group();
+      fan.position.y = 4.1;
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(0.65, 0.06, 8, 24),
+        ledMat
+      );
+      ring.rotation.x = Math.PI / 2;
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.05, 0.14), ledMat);
+      fan.add(ring, fin);
+      group.add(fan);
+
+      return { group, chassis: frame, core, ledMat, fan };
+    }
+
+    // Helper: crisp 3D floating text sprite
+    function createLabel(text, color = "#f8fafc", scale = 8) {
+      const c = document.createElement("canvas");
+      c.width = 512; c.height = 128;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "rgba(15,23,42,0.78)";
+      ctx.beginPath(); ctx.roundRect(16, 20, 480, 88, 44); ctx.fill();
+      ctx.fillStyle = color;
+      ctx.font = "bold 40px Inter, sans-serif";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(text, 256, 66);
+      const tex = new THREE.CanvasTexture(c);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+      sp.scale.set(scale, scale * 0.25, 1);
+      return sp;
+    }
+
+    // Build a clickable 3D Operator + Monitoring Terminal next to a run
+    const clickables = [];
+    function createOperatorStation(bench, x, z, accentHex) {
+      const group = new THREE.Group();
+      group.position.set(x, 0, z);
+
+      // Desk & glowing monitor
+      const desk = new THREE.Mesh(
+        new THREE.BoxGeometry(2.6, 1.1, 1.3),
+        new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5 })
+      );
+      desk.position.y = 0.55;
+      group.add(desk);
+
+      const screen = new THREE.Mesh(
+        new THREE.BoxGeometry(1.8, 1.1, 0.12),
+        new THREE.MeshStandardMaterial({
+          color: accentHex, emissive: accentHex, emissiveIntensity: 0.9
+        })
+      );
+      screen.position.set(0, 1.75, -0.2);
+      screen.userData.bench = bench;
+      group.add(screen);
+      clickables.push(screen);
+
+      // Operator (torso + head) standing at the terminal
+      const torso = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.42, 0.48, 1.35, 16),
+        new THREE.MeshStandardMaterial({ color: 0x475569 })
+      );
+      torso.position.set(0, 1.15, 1.15);
+      torso.userData.bench = bench;
+      group.add(torso);
+      clickables.push(torso);
+
+      const head = new THREE.Mesh(
+        new THREE.SphereGeometry(0.34, 16, 16),
+        new THREE.MeshStandardMaterial({ color: 0xf1c27d })
+      );
+      head.position.set(0, 2.08, 1.15);
+      head.userData.bench = bench;
+      group.add(head);
+      clickables.push(head);
+
+      // Floating beacon ring over operator so it's obvious it's clickable
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(0.9, 0.05, 8, 32),
+        new THREE.MeshStandardMaterial({ color: accentHex, emissive: accentHex, emissiveIntensity: 1.2 })
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(0, 0.08, 0.5);
+      group.add(ring);
+
+      const opLabel = createLabel("Click Monitor", bench === "sharegpt" ? "#c084fc" : "#38bdf8", 6);
+      opLabel.position.set(0, 3.3, 0.5);
+      group.add(opLabel);
+
+      scene.add(group);
+    }
+
+    const WORLDS = {
+      sharegpt: { xOffset: -26, runs: {}, bays: {}, label: "ShareGPT Burst Trace" },
+      azure:    { xOffset:  26, runs: {}, bays: {}, label: "Azure Conv Trace" }
+    };
+
+    Object.entries(WORLDS).forEach(([bench, world]) => {
+      const accent = bench === "sharegpt" ? 0xc084fc : 0x38bdf8;
+      createOperatorStation(bench, world.xOffset, 24, accent);
+      const bayTitle = createLabel(world.label, bench === "sharegpt" ? "#c084fc" : "#38bdf8", 11);
+      bayTitle.position.set(world.xOffset, 6.2, -21);
+      scene.add(bayTitle);
+
+      STRATEGIES.forEach((s, idx) => {
+        const bayZ = (idx - 1) * 14;
+        const sLbl = createLabel(s.label.split(" ")[1] + " " + s.label.split(" ")[2], s.hex, 6.5);
+        sLbl.position.set(world.xOffset - 14, 2.8, bayZ);
+        scene.add(sLbl);
+
+        // Overhead steel cable tray running over the server bay
+        const tray = new THREE.Mesh(
+          new THREE.BoxGeometry(42, 0.12, 1.2),
+          new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.4 })
+        );
+        tray.position.set(world.xOffset, 4.6, bayZ);
+        scene.add(tray);
+
+        // Realistic bundled fiber-optic patch cables dropping from overhead tray into racks
+        const inCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(world.xOffset - 21, 0.2, bayZ + 2.4),
+          new THREE.Vector3(world.xOffset - 17, 4.6, bayZ + 0.3),
+          new THREE.Vector3(world.xOffset - 7, 4.6, bayZ + 0.3),
+          new THREE.Vector3(world.xOffset - 3.5, 3.8, bayZ)
+        ]);
+        const outCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(world.xOffset + 2.5, 3.8, bayZ),
+          new THREE.Vector3(world.xOffset + 7, 4.6, bayZ - 0.3),
+          new THREE.Vector3(world.xOffset + 17, 4.6, bayZ - 0.3),
+          new THREE.Vector3(world.xOffset + 21, 0.2, bayZ - 2.4)
+        ]);
+
+        const tubeMatIn = new THREE.MeshStandardMaterial({
+          color: 0x0f172a, emissive: 0x0284c7, emissiveIntensity: 0.45
+        });
+        const tubeMatOut = new THREE.MeshStandardMaterial({
+          color: 0x0f172a, emissive: s.color, emissiveIntensity: 0.45
+        });
+        // Dual parallel fiber strands for realistic patch-bundle look
+        scene.add(new THREE.Mesh(new THREE.TubeGeometry(inCurve, 32, 0.08, 8, false), tubeMatIn));
+        scene.add(new THREE.Mesh(new THREE.TubeGeometry(outCurve, 32, 0.08, 8, false), tubeMatOut));
+
+        // 7 Server Racks in the bay
+        const racks = [];
+        for (let g = 0; g < 7; g++) {
+          const r = createServerRack();
+          const rx = world.xOffset - 5 + (g % 4) * 2.5;
+          const rz = bayZ - 1.5 + Math.floor(g / 4) * 3.0;
+          r.group.position.set(rx, 0, rz);
+          r.group.visible = false;
+          scene.add(r.group);
+          racks.push(r);
+        }
+
+        world.bays[s.key] = { inCurve, outCurve, tubeMatIn, racks, inPulses: [], outPulses: [], nextReqIdx: 0 };
+      });
+    });
+
+    // --- Load Real CSVs ---
+    let duration = 600;
     let currentTime = 0;
     let playing = false;
-    let lastFrame = null;
-
-    const benchSelect = document.getElementById("benchSelect");
-    const playBtn = document.getElementById("playBtn");
-    const resetBtn = document.getElementById("resetBtn");
-    const speedSelect = document.getElementById("speedSelect");
-    const scrubber = document.getElementById("scrubber");
+    let activePopupBench = null;
+    let lastTs = null;
 
     function parseCSV(text) {
-      const lines = text.trim().split(/\r?\n/);
-      const headers = lines[0].split(",");
+      const lines = text.trim().split(/\r?\n/).filter(l => l.trim().length > 0);
+      const headers = lines[0].split(",").map(h => h.trim());
       return lines.slice(1).map(line => {
         const vals = line.split(",");
         const obj = {};
         headers.forEach((h, i) => obj[h] = parseFloat(vals[i]));
         return obj;
-      });
+      }).filter(obj => Number.isFinite(obj[headers[0]]));
     }
 
-    async function loadBenchmark(bench) {
-      playing = false;
-      playBtn.textContent = "Play";
-      const suffix = bench === "azure" ? "azure_conv_r1" : "sharegpt_r1";
-
-      await Promise.all(STRATEGIES.map(async s => {
-        const base = `../results/hpc/${bench}/${s.key}_${suffix}`;
-        const [tsRes, reqRes] = await Promise.all([
-          fetch(`${base}/timeseries.csv`),
-          fetch(`${base}/requests.csv`)
-        ]);
-        const tsRaw = parseCSV(await tsRes.text());
-        const reqRaw = parseCSV(await reqRes.text());
-        const t0 = tsRaw[0].time;
-        const ts = tsRaw.map(r => ({ ...r, t: r.time - t0 }));
-        const req = reqRaw.map(r => ({ ...r, t: r.start - t0 })).filter(r => r.t >= 0);
-        runs[s.key] = { ts, req, dur: ts[ts.length - 1].t };
-      }));
-
-      duration = Math.max(...Object.values(runs).map(r => r.dur));
-      currentTime = 0;
-      scrubber.max = Math.ceil(duration);
-      scrubber.value = 0;
-      render();
+    function findLastIdx(arr, t) {
+      for (let i = arr.length - 1; i >= 0; i--) {
+        if (arr[i].t <= t) return i;
+      }
+      return 0;
     }
 
-    function drawMultiChart(canvasId, field, maxYOverride = null) {
+    function fmtTime(sec) {
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    }
+
+    async function loadData() {
+      for (const bench of ["sharegpt", "azure"]) {
+        const suffix = bench === "azure" ? "azure_conv_r1" : "sharegpt_r1";
+        await Promise.all(STRATEGIES.map(async s => {
+          const base = `../results/hpc/${bench}/${s.key}_${suffix}`;
+          const [tsRes, reqRes] = await Promise.all([
+            fetch(`${base}/timeseries.csv`),
+            fetch(`${base}/requests.csv`)
+          ]);
+          const tsRaw = parseCSV(await tsRes.text());
+          const reqRaw = parseCSV(await reqRes.text());
+          const t0 = tsRaw[0].time;
+          const ts = tsRaw.map(r => ({ ...r, t: r.time - t0 }));
+          const req = reqRaw.map(r => ({ ...r, t: r.start - t0 })).filter(r => r.t >= 0);
+          ts.forEach(pt => {
+            pt.rps = req.filter(q => q.t >= pt.t - 5 && q.t <= pt.t).length / 5;
+          });
+          WORLDS[bench].runs[s.key] = { ts, req, dur: ts[ts.length - 1].t };
+        }));
+      }
+      const durs = [
+        ...Object.values(WORLDS.sharegpt.runs).map(r => r.dur),
+        ...Object.values(WORLDS.azure.runs).map(r => r.dur)
+      ].filter(d => Number.isFinite(d) && d > 0);
+      duration = durs.length ? Math.max(...durs) : 600;
+      document.getElementById("timeLabel").textContent = `00:00 / ${fmtTime(duration)}`;
+
+      // Add scale-up event ticks onto progress bar
+      const track = document.getElementById("progTrack");
+      track.querySelectorAll(".prog-tick").forEach(el => el.remove());
+      for (const b of ["sharegpt", "azure"]) {
+        const ts = WORLDS[b].runs.c.ts;
+        for (let i = 1; i < ts.length; i++) {
+          if (ts[i].gpu_nodes > ts[i - 1].gpu_nodes) {
+            const tick = document.createElement("div");
+            tick.className = "prog-tick";
+            tick.style.left = `${(ts[i].t / duration) * 100}%`;
+            track.appendChild(tick);
+          }
+        }
+      }
+    }
+
+    const pulseGeo = new THREE.SphereGeometry(0.24, 10, 10);
+
+    function updateScene(dt) {
+      document.getElementById("timeLabel").textContent = `${fmtTime(currentTime)} / ${fmtTime(duration)}`;
+      const pct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+      document.getElementById("progFill").style.width = `${pct}%`;
+      document.getElementById("progThumb").style.left = `${pct}%`;
+
+      for (const bench of ["sharegpt", "azure"]) {
+        const world = WORLDS[bench];
+        if (!world.runs.a) continue;
+
+        STRATEGIES.forEach(s => {
+          const r = world.runs[s.key];
+          const bay = world.bays[s.key];
+          const idx = findLastIdx(r.ts, currentTime);
+          const snap = r.ts[idx] || r.ts[0];
+
+          // Update 3D server racks (scale up/down + cold start amber vs ready green)
+          bay.racks.forEach((rack, rIdx) => {
+            if (rIdx < snap.gpu_nodes) {
+              rack.group.visible = true;
+              const isReady = rIdx < snap.replicas_ready;
+              const col = isReady ? 0x10b981 : 0xf59e0b;
+              rack.ledMat.color.setHex(col);
+              const targetScale = isReady ? 1 : 0.6;
+              rack.chassis.scale.y += (targetScale - rack.chassis.scale.y) * Math.min(1, dt * 8);
+              rack.chassis.position.y = rack.chassis.scale.y * 1.9;
+              rack.core.scale.y = rack.chassis.scale.y;
+              rack.core.position.y = rack.chassis.position.y;
+              if (playing) rack.fan.rotation.y += dt * (isReady ? 8 : 2);
+            } else {
+              rack.group.visible = false;
+              rack.chassis.scale.y = 0.05;
+            }
+          });
+          bay.tubeMatIn.emissive.setHex(snap.waiting > 500 ? 0xf43f5e : 0x0284c7);
+          bay.tubeMatIn.emissiveIntensity = Math.min(1.4, 0.35 + snap.waiting / 1200);
+
+          // Emit 1-to-1 pulses from real requests.csv timestamps
+          while (bay.nextReqIdx < r.req.length && r.req[bay.nextReqIdx].t <= currentTime) {
+            const rq = r.req[bay.nextReqIdx++];
+            if (playing && bay.inPulses.length < 36) {
+              const m = new THREE.Mesh(
+                pulseGeo,
+                new THREE.MeshBasicMaterial({ color: rq.ok ? 0x38bdf8 : 0xf43f5e })
+              );
+              scene.add(m);
+              bay.inPulses.push({ mesh: m, t: 0, speed: 0.55, ok: rq.ok });
+            }
+          }
+
+          const jamFactor = 1 / (1 + snap.waiting / 400);
+          for (let i = bay.inPulses.length - 1; i >= 0; i--) {
+            const p = bay.inPulses[i];
+            if (playing) p.t += p.speed * jamFactor * dt;
+            if (p.t >= 1) {
+              scene.remove(p.mesh);
+              bay.inPulses.splice(i, 1);
+
+              const outM = new THREE.Mesh(pulseGeo, new THREE.MeshBasicMaterial({ color: s.color }));
+              scene.add(outM);
+              bay.outPulses.push({ mesh: outM, t: 0, speed: 0.8 + Math.random() * 0.25 });
+            } else {
+              p.mesh.position.copy(bay.inCurve.getPointAt(p.t));
+            }
+          }
+
+          for (let i = bay.outPulses.length - 1; i >= 0; i--) {
+            const p = bay.outPulses[i];
+            if (playing) p.t += p.speed * dt;
+            if (p.t >= 1) {
+              scene.remove(p.mesh);
+              bay.outPulses.splice(i, 1);
+            } else {
+              p.mesh.position.copy(bay.outCurve.getPointAt(p.t));
+            }
+          }
+        });
+      }
+
+      if (activePopupBench) renderPopup(activePopupBench);
+    }
+
+    function drawPopupChart(canvasId, bench, field, maxOverride = null) {
       const canvas = document.getElementById(canvasId);
       const ctx = canvas.getContext("2d");
       const w = canvas.width = canvas.clientWidth * 2;
       const h = canvas.height = canvas.clientHeight * 2;
       ctx.clearRect(0, 0, w, h);
 
-      const pad = 32;
-      const plotW = w - pad * 2;
-      const plotH = h - pad * 2;
-
-      ctx.strokeStyle = "#232f45";
-      ctx.lineWidth = 1;
-      for (let i = 0; i <= 4; i++) {
-        const y = pad + (plotH * i) / 4;
-        ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(w - pad, y); ctx.stroke();
-      }
-
-      const maxY = maxYOverride || Math.max(1, ...STRATEGIES.flatMap(s => runs[s.key].ts.map(d => d[field])));
+      const runs = WORLDS[bench].runs;
+      if (!runs.a) return;
+      const maxY = maxOverride || Math.max(1, ...STRATEGIES.flatMap(s => runs[s.key].ts.map(d => d[field])));
 
       STRATEGIES.forEach(s => {
-        const visible = runs[s.key].ts.filter(d => d.t <= currentTime);
-        if (visible.length < 2) return;
-        ctx.strokeStyle = s.color;
+        const vis = runs[s.key].ts.filter(d => d.t <= currentTime);
+        if (vis.length < 2) return;
+        ctx.strokeStyle = s.hex;
         ctx.lineWidth = 3;
         ctx.beginPath();
-        visible.forEach((d, idx) => {
-          const x = pad + (d.t / duration) * plotW;
-          const y = pad + plotH - (Math.min(d[field], maxY) / maxY) * plotH;
-          if (idx === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
+        vis.forEach((d, idx) => {
+          const x = 16 + (d.t / duration) * (w - 32);
+          const y = h - 16 - (Math.min(d[field], maxY) / maxY) * (h - 32);
+          if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
         });
         ctx.stroke();
       });
     }
 
-    function render() {
-      document.getElementById("timeLabel").textContent = `${Math.floor(currentTime)}s / ${Math.floor(duration)}s`;
-      scrubber.value = Math.floor(currentTime);
-
-      const container = document.getElementById("stratCards");
-      container.innerHTML = STRATEGIES.map(s => {
-        const r = runs[s.key];
-        const idx = r.ts.findLastIndex(d => d.t <= currentTime);
-        const snap = idx >= 0 ? r.ts[idx] : r.ts[0];
-        const ready = snap.replicas_ready;
-        const alloc = snap.gpu_nodes;
-        const starting = Math.max(0, alloc - ready);
-
-        let gpus = "";
-        for (let i = 1; i <= 7; i++) {
-          if (i <= ready) gpus += `<div class="gpu-slot ready"><b>GPU ${i}</b><br>READY</div>`;
-          else if (i <= alloc) gpus += `<div class="gpu-slot starting"><b>GPU ${i}</b><br>COLD</div>`;
-          else gpus += `<div class="gpu-slot idle"><b>GPU ${i}</b><br>IDLE</div>`;
-        }
-
-        return `<div class="card">
-          <h2><span><span class="dot" style="background:${s.color}"></span>${s.label}</span><span>${ready}/${alloc} Ready (${starting} Cold)</span></h2>
-          <div class="stat-row">
-            <div class="stat"><div class="l">Waiting</div><div class="v">${Math.round(snap.waiting)}</div></div>
-            <div class="stat"><div class="l">Running</div><div class="v">${Math.round(snap.running)}</div></div>
-            <div class="stat"><div class="l">p95 TTFT</div><div class="v">${snap.p95_ttft.toFixed(2)}s</div></div>
-          </div>
-          <div class="gpu-grid">${gpus}</div>
+    function renderPopup(bench) {
+      const world = WORLDS[bench];
+      if (!world.runs.a) return;
+      document.getElementById("popupTitle").textContent = `${world.label} — Live Operator Monitor (${fmtTime(currentTime)})`;
+      document.getElementById("popupCards").innerHTML = STRATEGIES.map(s => {
+        const r = world.runs[s.key];
+        const snap = r.ts[findLastIdx(r.ts, currentTime)] || r.ts[0];
+        return `<div class="p-card">
+          <h4><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${s.hex}"></span>${s.label}</h4>
+          <div class="p-stat"><span>GPUs (Ready/Alloc)</span><b>${snap.replicas_ready}/${snap.gpu_nodes}</b></div>
+          <div class="p-stat"><span>Waiting Queue</span><b>${Math.round(snap.waiting)}</b></div>
+          <div class="p-stat"><span>Incoming RPS</span><b>${snap.rps.toFixed(1)}/s</b></div>
+          <div class="p-stat"><span>p95 TTFT</span><b>${snap.p95_ttft.toFixed(2)}s</b></div>
         </div>`;
       }).join("");
-
-      drawMultiChart("chartReplicas", "replicas_ready", 7);
-      drawMultiChart("chartQueue", "waiting");
-      drawMultiChart("chartTtft", "p95_ttft");
+      drawPopupChart("popChartRep", bench, "replicas_ready", 7);
+      drawPopupChart("popChartQ", bench, "waiting");
     }
 
-    function tick(ts) {
-      if (!playing) return;
-      if (lastFrame !== null) {
-        const dt = (ts - lastFrame) / 1000;
-        currentTime = Math.min(duration, currentTime + dt * parseFloat(speedSelect.value));
-        render();
+    function openPopup(bench) {
+      activePopupBench = bench;
+      document.getElementById("monitorPopup").classList.add("open");
+      renderPopup(bench);
+    }
+
+    // Raycaster: click 3D operator or terminal to open popup monitor
+    const raycaster = new THREE.Raycaster();
+    const mouse = new THREE.Vector2();
+    renderer.domElement.addEventListener("pointerdown", e => {
+      mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+      mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      raycaster.setFromCamera(mouse, camera);
+      const hits = raycaster.intersectObjects(clickables);
+      if (hits.length > 0 && hits[0].object.userData.bench) {
+        openPopup(hits[0].object.userData.bench);
+      }
+    });
+
+    renderer.domElement.addEventListener("pointermove", e => {
+      mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+      mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      raycaster.setFromCamera(mouse, camera);
+      renderer.domElement.style.cursor = raycaster.intersectObjects(clickables).length ? "pointer" : "grab";
+    });
+    window.addEventListener("keydown", e => {
+      if (e.key === "Escape") {
+        activePopupBench = null;
+        document.getElementById("monitorPopup").classList.remove("open");
+      }
+    });
+
+    document.getElementById("badgeLeft").onclick = () => openPopup("sharegpt");
+    document.getElementById("badgeRight").onclick = () => openPopup("azure");
+    document.getElementById("closePopup").onclick = () => {
+      activePopupBench = null;
+      document.getElementById("monitorPopup").classList.remove("open");
+    };
+
+    document.getElementById("playBtn").onclick = () => {
+      playing = !playing;
+      document.getElementById("playBtn").textContent = playing ? "Pause" : "Play";
+    };
+    document.getElementById("resetBtn").onclick = () => {
+      currentTime = 0;
+      for (const b of ["sharegpt", "azure"]) {
+        STRATEGIES.forEach(s => {
+          const bay = WORLDS[b].bays[s.key];
+          bay.inPulses.forEach(p => scene.remove(p.mesh));
+          bay.outPulses.forEach(p => scene.remove(p.mesh));
+          bay.inPulses = [];
+          bay.outPulses = [];
+          bay.nextReqIdx = 0;
+        });
+      }
+    };
+    const progTrack = document.getElementById("progTrack");
+    let scrubbing = false;
+    function syncReqIdx() {
+      for (const b of ["sharegpt", "azure"]) {
+        STRATEGIES.forEach(s => {
+          const r = WORLDS[b].runs[s.key];
+          const bay = WORLDS[b].bays[s.key];
+          if (r) bay.nextReqIdx = Math.max(0, findLastIdx(r.req, currentTime));
+        });
+      }
+    }
+
+    function scrubFromEvent(e) {
+      const rect = progTrack.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      currentTime = frac * duration;
+      syncReqIdx();
+    }
+    progTrack.addEventListener("pointerdown", e => { scrubbing = true; scrubFromEvent(e); });
+    window.addEventListener("pointermove", e => { if (scrubbing) scrubFromEvent(e); });
+    window.addEventListener("pointerup", () => { scrubbing = false; });
+
+    document.getElementById("camResetBtn").onclick = () => {
+      camera.position.set(0, 28, 44);
+      controls.target.set(0, 0, 0);
+    };
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      composer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    function animate(ts) {
+      requestAnimationFrame(animate);
+      const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016;
+      lastTs = ts;
+      if (playing) {
+        currentTime = Math.min(duration, currentTime + dt * parseFloat(document.getElementById("speedSelect").value));
         if (currentTime >= duration) {
           playing = false;
-          playBtn.textContent = "Play";
+          document.getElementById("playBtn").textContent = "Play";
         }
       }
-      lastFrame = ts;
-      if (playing) requestAnimationFrame(tick);
+      updateScene(dt);
+      controls.update();
+      composer.render();
     }
 
-    playBtn.onclick = () => {
-      playing = !playing;
-      playBtn.textContent = playing ? "Pause" : "Play";
-      lastFrame = null;
-      if (playing) requestAnimationFrame(tick);
-    };
-    resetBtn.onclick = () => { currentTime = 0; render(); };
-    scrubber.oninput = (e) => { currentTime = parseFloat(e.target.value); render(); };
-    benchSelect.onchange = () => loadBenchmark(benchSelect.value);
-
-    loadBenchmark(benchSelect.value);
+    loadData();
+    requestAnimationFrame(animate);
   </script>
 </body>
 </html>

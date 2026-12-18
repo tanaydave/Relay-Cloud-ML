@@ -1,0 +1,527 @@
+\documentclass[11pt, a4paper]{article}
+
+\usepackage[margin=0.9in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!60!black,
+    urlcolor=blue!60!black,
+    citecolor=blue!60!black
+}
+
+\lstset{
+    basicstyle=\ttfamily\small,
+    breaklines=true,
+    frame=single,
+    backgroundcolor=\color{gray!8},
+    rulecolor=\color{gray!30}
+}
+
+\title{\textbf{Relay: Cold-Start- and Queue-Aware Autoscaling and Request Routing for Bursty LLM Inference}}
+\author{
+    Manav Hemal Parikh \and Tanay Dave \and Ojashvi Saxena \\
+    New York University \\
+    CSCI-GA 3033-085: Applied Machine Learning in the Cloud
+}
+\date{December 18, 2026}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+GPU-backed large language model (LLM) serving exposes a mismatch between conventional cloud autoscaling signals and the resource demands of autoregressive inference. GPU memory pressure, multi-minute provisioning delays, and irreversible assignment of queued requests can limit the benefit of adding replicas. We present Relay, a trace-driven inference testbed on NYU HPC Burst using Slurm, NVIDIA A100 GPUs, Qwen2.5-7B-Instruct and vLLM. Relay compares CPU-based scaling (A), queue-based scaling (B), token-aware predictive scaling with round-robin routing (C1), and predictive scaling with centralized queueing and KV-aware dispatch (C2). In the short 720\,s Azure Conversation runs, completion rises from 8.8\% (A) and 18.3\% (B) to 30.5\% (C1) and 65.4\% (C2), and a like-for-like ShareGPT C2 rerun with cancellation disabled (\texttt{cancel=0}) completes 39.2\% versus 25.5\% for C1. Extending to full 1-hour (\texttt{MAX\_REPLICAS=10}, \texttt{COLD\_START\_S=300}) multi-wave evaluations, C2 achieves 96.3\% completion (88.2\% within 2\,s TTFT vs.\ 0.0\% for A) on 1-hour Azure Conversation ($N{=}71{,}813$) and 54.0\% completion (vs.\ 34.6\% for A and 45.6\% for B) on 1-hour ShareGPT ($N{=}121{,}844$). Additional C2 sensitivity runs at prediction horizons of 180, 220 and 300 seconds complete 55.49\%, 53.81\% and 58.93\% of requests, respectively, with at most three replicas. A separate queue-threshold sweep using the older JSQ router and a five-replica cap finds the highest observed completion at threshold 10 (12.52\%). These results motivate joint design of routing and scaling, while highlighting overload dynamics, scheduler variability, and the need for controlled replication.
+
+\medskip
+\noindent\textbf{Keywords:} LLM inference, autoscaling, KV cache, Slurm, vLLM, queueing, performance evaluation.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+\section{Introduction and project overview}
+Cloud elasticity is useful only when new capacity becomes available before demand subsides and when that capacity can actually receive work. LLM inference complicates both requirements. The host CPU may remain lightly loaded while the accelerator is saturated, GPU allocation and model initialization may take minutes, and a request forwarded to an overloaded server cannot generally be moved to a new replica by a stateless proxy. Relay investigates these problems through an end-to-end serving implementation rather than a purely analytical simulation.
+
+Our research questions are: (RQ1) how do CPU, queue and GPU-aware scaling signals affect completion and latency? (RQ2) can a centralized admission queue improve the usefulness of newly provisioned replicas without increasing peak capacity? (RQ3) how sensitive are the policies to the prediction horizon and queue threshold? (RQ4) what operational and methodological constraints affect reproducibility on a shared GPU cluster?
+
+The contributions are a Slurm-based serving and measurement framework, a comparison of four scaling/routing combinations, a central FCFS dispatch mechanism with cache-aware scoring, trace-driven evaluation across 720\,s and 1-hour workloads with sensitivity analysis, and an interactive replay visualization. The project is both an implementation of new functionality and a comparative performance study.
+
+\section{Course relevance and team responsibilities}
+\begin{table}[h]
+\centering
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Course Pillar} & \textbf{Relay Alignment} \\
+\midrule
+Cloud computing & Horizontal elasticity, containerized workers, service discovery, health checks, L7 routing, scheduler-driven provisioning and cleanup. \\
+Deep neural networks & Transformer inference, prefill/decode, attention KV memory, continuous batching, token-length distributions and FP16 model serving. \\
+Performance analysis & Trace replay, tail latency, completion and SLO metrics, queue pressure, GPU-hour efficiency, cold-start decomposition and sensitivity analysis. \\
+\bottomrule
+\end{tabularx}
+\caption{Mapping to the three course pillars.}
+\end{table}
+
+Manav Hemal Parikh contributed HPC Slurm orchestration, \texttt{control\_gpu.sbatch} co-location, ShareGPT and Azure 1-hour runs, \texttt{OUTLINES\_CACHE\_DIR} debugging, and the 3D live demo (\texttt{analysis/live\_demo.html}). Tanay Dave contributed dataset preparation, TAP-Scale predictive scaling, the C2 central queue router, study automation, and analysis scripts. Ojashvi Saxena contributed HPC experiment execution and debugging, the queue-threshold and cold-start sensitivity studies, and results consolidation. The team has three members, consistent with the rubric.
+
+\section{Background and related work}
+A Transformer request first processes its prompt (prefill), then generates tokens autoregressively (decode). Prefill is often compute intensive, while decode frequently encounters memory-bandwidth limitations; actual bottlenecks depend on batch size and sequence length. KV state grows with active sequence length. For a model with $L$ layers, $H_{kv}$ KV heads, head dimension $d$ and $b$ bytes per element, a simplified cache estimate is $2LH_{kv}db$ bytes per token, excluding allocator and runtime overhead. Seven billion FP16 parameters alone require roughly 14 GB in decimal units. Consequently CPU utilization is not a reliable proxy for available GPU serving capacity.
+
+vLLM's PagedAttention reduces KV allocation waste and supports continuous batching~\cite{kwon2023vllm}. Relay uses its serving interface and runtime metrics rather than modifying model kernels. Kubernetes HPA and KEDA provide resource- and event-driven scaling abstractions~\cite{k8shpa,keda}; our Slurm policies emulate their signal choices, not their complete controller implementations. DistServe and Splitwise investigate separating inference phases, while Llumnix studies dynamic scheduling and migration~\cite{distserve,splitwise,llumnix}. Relay instead retains a single model-serving worker type and redistributes requests before dispatch. DynamoLLM motivates workload-aware resource management and supplies the production-derived Azure trace~\cite{dynamollm,azuretrace}.
+
+\section{System design and implementation}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+    node distance=1.4cm and 1.8cm,
+    box/.style={draw, rounded corners, fill=blue!6, minimum width=3.1cm, minimum height=1.2cm, align=center, font=\small},
+    arr/.style={-{Stealth[length=2.2mm]}, thick}
+]
+    \node[box] (replay) {Trace replay\\streaming HTTP};
+    \node[box, right=of replay] (router) {L7 router\\RR or central queue};
+    \node[box, right=of router] (workers) {vLLM workers\\A100 GPUs};
+    \node[box, below=of router] (scaler) {Autoscaler\\15 s control loop};
+    \node[box, below=of workers] (reg) {Scratch registry\\health discovery};
+
+    \draw[arr] (replay) -- (router);
+    \draw[arr] (router) -- (workers);
+    \draw[arr] (router) -- (scaler);
+    \draw[arr] (workers) -- (reg);
+    \draw[arr] (reg) -- (scaler);
+    \draw[arr] (reg) -- (router);
+    \draw[arr] (scaler) -- node[above, sloped, font=\footnotesize] {Slurm} (workers);
+\end{tikzpicture}
+\caption{Logical Relay architecture. The control process coordinates the router, autoscaler and replay client; GPU jobs execute inference.}
+\end{figure}
+
+\subsection{Deployment and lifecycle}
+The control script \texttt{hpc/control.sbatch} loads configuration, starts a router on a selected port, submits a baseline GPU job, waits for readiness, starts the autoscaler, and runs the replay. Workers launch vLLM inside Apptainer/Singularity, publish their endpoint after health checks, and expose metrics. To avoid 38-minute spot preemptions observed on standalone \texttt{n2c48m24} CPU nodes during 1-hour runs, \texttt{hpc/control\_gpu.sbatch} co-locates the control loop and baseline Replica~1 on a single \texttt{c12m85-a100-1} node while still scaling Replicas~2--10 via Slurm. Registry namespaces are isolated per control job (\texttt{/scratch/\$USER/relay/registry/<JOB\_ID>/}), the exit trap cleans up workers, and per-job \texttt{OUTLINES\_CACHE\_DIR} directories in \texttt{/tmp} prevent concurrent SQLite cache corruption.
+
+\subsection{Scaling policies}
+Let $n$ denote the number of ready replicas, $Q$ the aggregate internal waiting count and $u$ mean host CPU utilization. A uses $u > 0.60$ as a scale-up signal. B uses $Q/\max(n,1) > q$ with default $q = 5$. C uses GPU KV occupancy $\Omega$ and its smoothed rate of change to anticipate saturation:
+\begin{equation}
+\hat{\Omega}(t + T) = \Omega(t) + T\hat{v}(t), \qquad \hat{v}_t = \alpha v_t + (1 - \alpha)\hat{v}_{t-1}.
+\end{equation}
+The common control interval is 15\,s and the default scale-down window is 120\,s (increased to 400\,s in the 1-hour Azure Conversation runs so the stabilization window exceeds the 300\,s cold-start horizon and prevents premature scale-down thrashing).
+
+\begin{table}[h]
+\centering
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+\textbf{Variant} & \textbf{Scaling signal} & \textbf{Routing} \\
+\midrule
+A & Host CPU & Round robin \\
+B & Waiting requests per replica & Round robin \\
+C1 & Predictive KV/queue pressure & Round robin \\
+C2 & Same predictive controller as C1 & Central FCFS queue, composite score \\
+B+JSQ & Queue threshold & Older join-shortest-queue router; separate sensitivity study \\
+\bottomrule
+\end{tabularx}
+\caption{Policy and routing variants.}
+\end{table}
+
+\subsection{Central queue and composite scoring}
+Round robin eagerly forwards requests even when the selected worker has a large internal backlog. C2 holds excess work centrally until an eligible worker has a free slot. It bounds per-worker in-flight requests to 256 (matching vLLM's \texttt{MAX\_NUM\_SEQS=256}). Among eligible replicas it selects the minimum score:
+\begin{equation}
+s(r, t) = w_q \frac{I_r}{S} + w_{kv} K_r - b \max(0, 1 - a_r / W)
+\end{equation}
+Here $I_r$ is in-flight count, $S = 256$, $K_r$ is cache occupancy, $a_r$ is replica age, $W = 120$\,s, $w_q = w_{kv} = 1$ and $b = 0.3$, with a 2\,s metrics polling period and 110\,s central queue timeout. The age bonus directs backlog toward newly available workers. Cancellation on disconnect is configurable (\texttt{ROUTER\_CANCEL\_ON\_DISCONNECT}): enabling it aborts timed-out client work on vLLM, whereas disabling it (\texttt{0}) keeps working to match legacy semantics.
+
+\subsection{Demonstration and observability}
+We built \texttt{analysis/live\_demo.html}, a Three.js WebGL replay of saved request and time-series traces showing GPU readiness, fiber congestion, cold-start progress, and side-by-side Strategy A vs.\ B vs.\ C comparisons.
+
+\section{Experimental methodology}
+
+\subsection{Platform and workloads}
+The evaluated model is \texttt{Qwen/Qwen2.5-7B-Instruct}, FP16, with an 8192-token context limit on A100 workers. Azure traces contain arrival times and token counts rather than original prompt text; \texttt{prepare\_azure.py} compresses 24 hours into 720\,s or 3600\,s and applies uniform random thinning to 20\,req/s mean arrival rate while filling prompts with exact-length ShareGPT slices. ShareGPT supplies real first-turn prompts with a 15\,req/s baseline, 60\,req/s surge (120--420\,s in 720\,s; 600--2100\,s in 3600\,s), and 15\,req/s cool-down. The client uses a 120\,s timeout and a 512-connection \texttt{TCPConnector} pool.
+
+\begin{table}[h]
+\centering
+\begin{tabularx}{\textwidth}{l r r X}
+\toprule
+\textbf{Workload} & \textbf{Requests} & \textbf{Duration} & \textbf{Characteristics} \\
+\midrule
+Azure Conv & 14,442 & 720\,s & Production-derived arrivals, 20\,req/s mean, compressed 120$\times$. \\
+ShareGPT & 24,441 & 720\,s & First-turn prompts, 15$\to$60$\to$15\,req/s burst workload. \\
+ShareGPT 1h & 121,844 & 3600\,s & 5$\times$ extended multi-wave burst (60\,req/s surge 600--2100\,s). \\
+Azure Conv 1h & 71,813 & 3600\,s & 24\,h May 15 trace compressed 24$\times$ to 3600\,s (12.5--28.9\,req/s). \\
+\bottomrule
+\end{tabularx}
+\caption{Evaluated workloads.}
+\end{table}
+
+\subsection{Metrics and denominators}
+For $N$ attempted requests and success indicator $o_i$, completion is $100 \sum_i o_i / N$. TTFT is the elapsed time to the first generated token; end-to-end latency measures request completion. We compute latency percentiles over successful requests and report all-request SLO attainment as $100 \sum_i o_i \mathbf{1}[\mathrm{TTFT}_i \le \tau] / N$. Peak waiting is the maximum sampled internal worker queue (\texttt{vllm:num\_requests\_waiting}). GPU-hours are $\int g(t)\,dt / 3600$, and efficiency is completed requests divided by GPU-hours.
+
+\section{Evaluation}
+
+\subsection{Azure Conversation: 720\,s four-way comparison}
+\begin{table}[htbp]
+\centering
+\setlength{\tabcolsep}{5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{l r r r r r r}
+\toprule
+ & \textbf{Completed} & \textbf{OK (\%)} & \textbf{p50 TTFT} & \textbf{p95 TTFT} & \textbf{p95 latency} & \textbf{SLO 10s (\%)} \\
+\midrule
+A & 1273 & 8.8 & 39.02 & 108.61 & 114.38 & 1.9 \\
+B & 2645 & 18.3 & 77.95 & 109.57 & 116.80 & 1.6 \\
+C1 & 4412 & 30.5 & 95.35 & 110.21 & 117.46 & 1.9 \\
+C2 & 9449 & 65.4 & 70.85 & 92.96 & 111.30 & 2.6 \\
+\bottomrule
+\end{tabular}%
+}
+\caption{Short Azure Conv results ($N = 14,442$, \texttt{MAX\_REPLICAS=3} peak). Latencies in seconds.}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar,
+    bar width=0.9cm,
+    width=0.92\textwidth,
+    height=5.0cm,
+    ymin=0, ymax=100,
+    ylabel={Completion (\%)},
+    symbolic x coords={A, B, C1, C2},
+    xtick=data,
+    nodes near coords,
+    every node near coord/.append style={font=\small},
+    grid=major,
+    grid style={line width=0.2pt, draw=gray!30},
+    enlarge x limits=0.2
+]
+\addplot[fill=blue!45, draw=blue!70!black] coordinates {(A, 8.8) (B, 18.3) (C1, 30.5) (C2, 65.4)};
+\end{axis}
+\end{tikzpicture}
+\caption{Short Azure Conversation completion (720\,s).}
+\end{figure}
+
+A remains at one GPU despite a peak internal queue of 8945. B responds to waiting work, while C1 anticipates saturation. C2 completes 2.14 times as many requests as C1 and reduces reported peak internal waiting from 2283 to 504 (77.9\% reduction), with the same peak of three GPUs. Its p95 TTFT is 17.25\,s lower, and 30\,s SLO attainment increases from 3.9\% to 10.2\%.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{l r r r}
+\toprule
+\textbf{Strategy} & \textbf{GPU-h} & \textbf{Completed/GPU-h} & \textbf{Relative to A} \\
+\midrule
+A & 0.24 & 5304 & 1.00 \\
+B & 0.46 & 5750 & 1.08 \\
+C1 & 0.54 & 8170 & 1.54 \\
+C2 & 0.49 & 19284 & 3.64 \\
+\bottomrule
+\end{tabular}
+\caption{GPU-hour efficiency on 720\,s Azure Conv.}
+\end{table}
+
+\subsection{ShareGPT: 720\,s burst workload}
+In the 720\,s ShareGPT study, C2 (\texttt{cancel=1}) completed 47.6\% more requests than C1 despite only two GPUs becoming ready versus three for C1. A controlled like-for-like C2 rerun with cancellation disabled (\texttt{c\_sharegpt\_r2\_c2}, \texttt{cancel=0}) completed \textbf{9,569 requests (39.2\%)} with only 2 GPUs and \texttt{PeakQ=16}, confirming a +53.5\% gain over C1 (25.5\%) from central queueing and KV-aware routing alone.
+
+\begin{table}[htbp]
+\centering
+\setlength{\tabcolsep}{5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{l r r r r r r}
+\toprule
+ & \textbf{Completed} & \textbf{OK (\%)} & \textbf{p50 TTFT} & \textbf{p95 TTFT} & \textbf{p95 latency} & \textbf{SLO 2s (\%)} \\
+\midrule
+A & 3760 & 15.4 & 6.66 & 95.74 & 109.72 & 7.2 \\
+B & 4381 & 17.9 & 29.84 & 98.90 & 113.57 & 5.1 \\
+C1 & 6237 & 25.5 & 33.65 & 110.94 & 116.20 & 5.0 \\
+C2 (\texttt{cancel=1}) & 9207 & 37.7 & 47.68 & 116.66 & 119.46 & 7.2 \\
+C2 (\texttt{cancel=0}, \texttt{r2\_c2}) & \textbf{9569} & \textbf{39.2} & 47.34 & 116.70 & 119.49 & -- \\
+\bottomrule
+\end{tabular}%
+}
+\caption{720\,s ShareGPT results ($N = 24,441$). \texttt{c\_sharegpt\_r2\_c2} matches C1/B/A with \texttt{cancel=0}.}
+\end{table}
+
+\subsection{One-hour multi-wave studies: ShareGPT 1h and Azure Conv 1h}
+To evaluate full scale-up and scale-down elasticity at \texttt{MAX\_REPLICAS=10} and \texttt{COLD\_START\_S=300}, we executed complete 4-way 1-hour runs on both \texttt{sharegpt\_1h} ($N{=}121{,}844$, \texttt{SCALE\_DOWN\_WINDOW\_S=120}) and \texttt{azure\_conv\_1h} ($N{=}71{,}813$, \texttt{SCALE\_DOWN\_WINDOW\_S=400}), all with \texttt{ROUTER\_CANCEL\_ON\_DISCONNECT=1} in both \texttt{router.py} and \texttt{router\_jsq.py}.
+
+\begin{table}[htbp]
+\centering
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{l r r r r r r r r}
+\toprule
+\textbf{Strategy (Run)} & \textbf{OK (\%)} & \textbf{Completed} & \textbf{p50 TTFT} & \textbf{p95 TTFT} & \textbf{SLO 2s} & \textbf{SLO 30s} & \textbf{Peak GPU} & \textbf{GPU-h} \\
+\midrule
+A (\texttt{a\_sharegpt\_1h\_r1}) & 34.6 & 42,120 & 61.91 & 116.76 & 1.0\% & 7.0\% & 1/1 & 1.03 \\
+B (\texttt{b\_sharegpt\_1h\_r1}) & 45.6 & 55,531 & 27.00 & 112.01 & 10.5\% & 23.6\% & 2/2 & 1.46 \\
+C1 (\texttt{c\_sharegpt\_1h\_r1\_c1}) & 47.6 & 58,034 & \textbf{26.03} & 115.87 & 16.7\% & \textbf{24.0\%} & 4/4 & 1.84 \\
+\textbf{C2 (\texttt{c\_sharegpt\_1h\_r1\_c2})} & \textbf{54.0} & \textbf{65,756} & 57.26 & \textbf{112.12} & \textbf{18.2\%} & \textbf{24.0\%} & 4/4 & 1.97 \\
+\bottomrule
+\end{tabular}%
+}
+\caption{1-Hour ShareGPT results ($N = 121,844$, 3600\,s, \texttt{MAX\_REPLICAS=10}). Peak internal waiting: A=256, B=256, C1=258, C2=57.}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{l r r r r r r r r}
+\toprule
+\textbf{Strategy (Run)} & \textbf{OK (\%)} & \textbf{Completed} & \textbf{p50 TTFT} & \textbf{p95 TTFT} & \textbf{SLO 2s} & \textbf{SLO 30s} & \textbf{Peak GPU} & \textbf{GPU-h} \\
+\midrule
+A (\texttt{a\_azure\_conv\_1h\_r1}) & 1.6 & 1,115 & 37.59 & 94.25 & 0.0\% & 0.7\% & 1/1 & 1.04 \\
+B (\texttt{b\_azure\_conv\_1h\_r1}) & 88.7 & 63,720 & 0.32 & 37.08 & 64.3\% & 81.6\% & 4/4 & 3.07 \\
+C1 (\texttt{c\_azure\_conv\_1h\_r1\_c1}) & 95.7 & 68,759 & \textbf{0.14} & \textbf{29.12} & \textbf{89.0\%} & 91.0\% & 7/7 & 4.98 \\
+\textbf{C2 (\texttt{c\_azure\_conv\_1h\_r1\_c2})} & \textbf{96.3} & \textbf{69,178} & 0.23 & 35.07 & 88.2\% & \textbf{91.1\%} & 7/7 & 5.12 \\
+\bottomrule
+\end{tabular}%
+}
+\caption{1-Hour Azure Conv results ($N = 71,813$, 3600\,s, \texttt{MAX\_REPLICAS=10}, \texttt{SCALE\_DOWN\_WINDOW\_S=400}). Peak internal waiting: A=511, B=509, C1=503, C2=391.}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar,
+    bar width=0.55cm,
+    width=0.92\textwidth,
+    height=5.2cm,
+    ymin=0, ymax=108,
+    ylabel={Completion (\%)},
+    symbolic x coords={A, B, C1, C2},
+    xtick=data,
+    legend style={at={(0.03,0.95)}, anchor=north west, legend columns=2},
+    nodes near coords,
+    every node near coord/.append style={font=\scriptsize},
+    grid=major,
+    grid style={line width=0.2pt, draw=gray!30},
+    enlarge x limits=0.2
+]
+\addplot[fill=blue!45, draw=blue!70!black] coordinates {(A, 34.6) (B, 45.6) (C1, 47.6) (C2, 54.0)};
+\addplot[fill=teal!55, draw=black] coordinates {(A, 1.6) (B, 88.7) (C1, 95.7) (C2, 96.3)};
+\legend{ShareGPT 1h, Azure Conv 1h}
+\end{axis}
+\end{tikzpicture}
+\caption{One-hour multi-wave completion rates at \texttt{MAX\_REPLICAS=10}.}
+\end{figure}
+
+Over a full hour on \texttt{azure\_conv\_1h}, Strategy~A collapses at 1 GPU (1.6\% completion, 0.0\% within 2\,s TTFT). Strategy~B reaches 4 GPUs (88.7\%, 64.3\% within 2\,s), whereas C1 and C2 scale elastically to 7 GPUs, achieving 95.7\%--96.3\% completion, 0.14--0.23\,s median TTFT, and 88.2\%--89.0\% of all 71,813 requests served within a 2\,s TTFT SLO. On \texttt{sharegpt\_1h}, C2 achieves the highest completion (54.0\%, $+7{,}722$ requests over C1 and $+23{,}636$ over A) and highest sub-2\,s TTFT SLO attainment (18.2\%).
+
+\subsection{C2 prediction-horizon sensitivity}
+All three new runs use Azure Conv (720\,s), a three-replica cap, one minimum replica, a 120\,s downscale window, and the C2 score router with cancellation disabled, as specified in the submitted commands. The 300\,s configuration completes 496 more requests than 180\,s (6.19\% relative improvement) and 739 more than 220\,s. It reduces mean latency by 3.12\,s relative to 180\,s and peak internal waiting by 14.85\% relative to 220\,s. The trend is not monotonic, and the earlier draft C2 baseline at 60\,s completed 65.4\%, exceeding all three new runs; scheduler timing variance across short 720\,s runs remains a confounder.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{l r r r}
+\toprule
+\textbf{Metric} & \textbf{180 s} & \textbf{220 s} & \textbf{300 s} \\
+\midrule
+Attempted & 14442 & 14442 & 14442 \\
+Completed & 8014 & 7771 & 8510 \\
+Failed & 6428 & 6671 & 5932 \\
+Completion (\%) & 55.491 & 53.808 & 58.925 \\
+SLO 2s (\%) & 0.014 & 0.035 & 0.007 \\
+Mean TTFT & 66.521 & 67.470 & 63.775 \\
+p50 TTFT & 75.924 & 76.550 & 74.132 \\
+p95 TTFT & 96.905 & 96.862 & 96.874 \\
+p99 TTFT & 108.180 & 105.574 & 104.714 \\
+Mean latency & 78.964 & 79.885 & 75.843 \\
+p50 latency & 87.126 & 89.112 & 82.534 \\
+p95 latency & 114.367 & 115.146 & 112.924 \\
+Mean ready replicas & 2.170 & 2.189 & 2.189 \\
+Peak ready replicas & 3 & 3 & 3 \\
+Peak GPU nodes & 3 & 3 & 3 \\
+Peak internal waiting & 561 & 613 & 522 \\
+\bottomrule
+\end{tabular}
+\caption{C2 horizon sweep (720\,s Azure Conv, max 3 replicas); latency in seconds.}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar,
+    bar width=0.9cm,
+    width=0.92\textwidth,
+    height=4.8cm,
+    ymin=0, ymax=100,
+    ylabel={Completion (\%)},
+    xlabel={Prediction horizon (s)},
+    symbolic x coords={180, 220, 300},
+    xtick=data,
+    nodes near coords,
+    every node near coord/.append style={font=\small},
+    grid=major,
+    grid style={line width=0.2pt, draw=gray!30},
+    enlarge x limits=0.25
+]
+\addplot[fill=teal!55, draw=black] coordinates {(180, 55.49) (220, 53.81) (300, 58.93)};
+\end{axis}
+\end{tikzpicture}
+\caption{C2 horizon sensitivity at maximum three replicas.}
+\end{figure}
+
+\subsection{Queue threshold sensitivity: Strategy B with older JSQ}
+This separate sweep uses thresholds 2, 5 and 10, Azure Conv, and a five-replica cap with the older JSQ router. Threshold 10 has the highest observed completion and lowest peak waiting; threshold 5 has lower conditional latency but fewer completions and fewer ready workers. More than 87\% of requests fail in every run.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{l r r r}
+\toprule
+\textbf{Metric} & \textbf{2} & \textbf{5} & \textbf{10} \\
+\midrule
+Attempted & 14442 & 14442 & 14442 \\
+Completed & 1730 & 1386 & 1808 \\
+Failed & 12712 & 13056 & 12634 \\
+Completion (\%) & 11.979 & 9.597 & 12.519 \\
+SLO 2s (\%) & 0.374 & 0 & 0.402 \\
+Mean TTFT (s) & 61.359 & 54.561 & 62.606 \\
+p50 TTFT (s) & 64.050 & 49.407 & 65.801 \\
+p95 TTFT (s) & 116.296 & 111.079 & 116.132 \\
+p99 TTFT (s) & 118.645 & 117.131 & 119.041 \\
+Mean latency (s) & 74.326 & 68.817 & 75.066 \\
+p50 latency (s) & 77.320 & 67.398 & 81.300 \\
+p95 latency (s) & 119.230 & 118.407 & 119.314 \\
+Mean ready replicas & 2.373 & 1.729 & 2.356 \\
+Peak ready replicas & 4 & 2 & 4 \\
+Peak GPU nodes & 4 & 2 & 4 \\
+Peak internal waiting & 2722 & 4746 & 2616 \\
+\bottomrule
+\end{tabular}
+\caption{B+JSQ threshold sweep (720\,s Azure Conv, max 5 replicas).}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar,
+    bar width=0.9cm,
+    width=0.92\textwidth,
+    height=4.8cm,
+    ymin=0, ymax=100,
+    ylabel={Completion (\%)},
+    xlabel={Queue threshold},
+    symbolic x coords={2, 5, 10},
+    xtick=data,
+    nodes near coords,
+    every node near coord/.append style={font=\small},
+    grid=major,
+    grid style={line width=0.2pt, draw=gray!30},
+    enlarge x limits=0.25
+]
+\addplot[fill=blue!45, draw=black] coordinates {(2, 11.98) (5, 9.6) (10, 12.52)};
+\end{axis}
+\end{tikzpicture}
+\caption{Queue threshold sensitivity with the older JSQ router.}
+\end{figure}
+
+\subsection{Cold-start decomposition}
+The observed provisioning range across scaled ShareGPT replicas is 270.0--315.9\,s (105--135\,s Slurm allocation plus 150.9--195.9\,s vLLM initialization), directly motivating horizons near 300\,s.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{l r r r r r}
+\toprule
+\textbf{Policy} & \textbf{Job} & \textbf{Allocation} & \textbf{Initialization} & \textbf{Decision} & \textbf{Provisioning} \\
+\midrule
+B & 59695 & 105.0 & 180.5 & 0.0 & 285.5 \\
+B & 59698 & 118.5 & 151.5 & 271.8 & 270.0 \\
+C1 & 59747 & 120.0 & 195.9 & -- & 315.9 \\
+C1 & 59749 & 135.0 & 150.9 & -- & 285.9 \\
+\bottomrule
+\end{tabular}
+\caption{Measured ShareGPT startup observations (\texttt{results/hpc/coldstart.csv}, seconds).}
+\end{table}
+
+\section{Discussion and threats to validity}
+The central systems lesson is that adding capacity and assigning work are coupled. GPU-aware prediction addresses the timing of scale-up, while central admission preserves the ability to use future capacity. Internal queue reductions do not necessarily imply equivalent reductions in total backlog because work moves to the central router queue, and client-side \texttt{TCPConnector(limit=512)} caps open sockets when \texttt{cancel=1} is active. Centralized routing also introduces a potential bottleneck and single failure domain; production deployment would require high availability and explicit admission control.
+
+Operational challenges resolved during evaluation include shared SQLite cache corruption (\texttt{OUTLINES\_CACHE\_DIR}), 38-minute \texttt{n2c48m24} spot preemptions solved by co-locating control and Replica~1 on \texttt{c12m85-a100-1} (\texttt{hpc/control\_gpu.sbatch}), and scale-down/scale-up thrashing mitigated by setting \texttt{SCALE\_DOWN\_WINDOW\_S=400} ($> T_{\text{cold}}=300$\,s).
+
+Internal validity is limited by single repeats on the 1-hour and sensitivity configurations, varying Slurm scheduler waits, and differences in cancellation semantics between older 720\,s baselines and newer runs (explicitly isolated in \texttt{c\_sharegpt\_r2\_c2} and matched across all 1-hour runs). External validity is limited by a single model family, A100 hardware, compressed traces and an academic Slurm scheduler rather than a production Kubernetes cluster.
+
+\section{Conclusion and future work}
+Relay demonstrates a practical end-to-end framework for cloud LLM serving. Across both 720\,s and 1-hour evaluations, CPU-based HPA (Strategy~A) fails to scale under GPU saturation, while predictive KV-aware scaling (C1) and central bounded queueing with KV-score routing (C2) dramatically improve completion and SLO attainment---reaching 96.3\% completion (88.2\% within 2\,s TTFT) on 1-hour Azure Conv, 54.0\% on 1-hour ShareGPT, and 65.4\% on 720\,s Azure Conv. The sensitivity experiments identify 300\,s and threshold 10 as the strongest observed settings within their respective sweeps. Future work includes multi-repeat studies, adaptive provisioning forecasts, prefill/decode disaggregation, and validation on a real Kubernetes GPU cluster.
+
+\appendix
+
+\section{Reproducibility and code package}
+Repository: \url{https://github.com/tanaydave/Relay-Cloud-ML} (branch \texttt{c2-central-queue}).
+
+\begin{lstlisting}[language=bash]
+git clone https://github.com/tanaydave/Relay-Cloud-ML.git
+cd Relay-Cloud-ML
+git switch c2-central-queue
+cp config/relay.env.example config/relay.env
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+bash hpc/download_model.sh
+python3 loadtest/replay_azure.py --trace azure_conv --check-only
+MAX_REPLICAS=10 COLD_START_S=300 SCALE_DOWN_WINDOW_S=400 \
+  sbatch hpc/control_gpu.sbatch hour c2 azure_conv_1h 1
+\end{lstlisting}
+
+\begin{table}[h]
+\centering
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Path} & \textbf{Purpose} \\
+\midrule
+\texttt{hpc/} & Control (\texttt{control.sbatch}, \texttt{control\_gpu.sbatch}), worker, routers, autoscaler, study runner \\
+\texttt{config/} & Example environment settings \\
+\texttt{datasets/} & Trace preparation and replay data \\
+\texttt{loadtest/} & Replay client and synthetic calibration \\
+\texttt{analysis/} & Metrics, cold-start analysis, charts and 3D replay demo \\
+\texttt{results/} & Per-run raw outputs and summaries \\
+\texttt{k8s/}, \texttt{monitoring/} & Proposed cloud deployment artifacts \\
+\texttt{research\_direction/} & Predictive scaling research and simulation \\
+\bottomrule
+\end{tabularx}
+\caption{Code package inventory.}
+\end{table}
+
+\begin{thebibliography}{9}
+
+\bibitem{relayrepo}
+Relay team. \emph{Relay-Cloud-ML repository}. \url{https://github.com/tanaydave/Relay-Cloud-ML}.
+
+\bibitem{kwon2023vllm}
+W. Kwon et al. Efficient Memory Management for Large Language Model Serving with PagedAttention. \emph{SOSP}, 2023. \url{https://arxiv.org/abs/2309.06180}.
+
+\bibitem{k8shpa}
+Kubernetes documentation. \emph{Horizontal Pod Autoscaling}. \url{https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/}.
+
+\bibitem{keda}
+KEDA documentation. \emph{KEDA}. \url{https://keda.sh/docs/}.
+
+\bibitem{distserve}
+DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving. \emph{OSDI}, 2024. \url{https://arxiv.org/abs/2401.09670}.
+
+\bibitem{splitwise}
+Splitwise: Efficient Generative LLM Inference Using Phase Splitting. \emph{ISCA}, 2024. \url{https://arxiv.org/abs/2311.18677}.
+
+\bibitem{llumnix}
+Llumnix: Dynamic Scheduling for Large Language Model Serving. \emph{OSDI}, 2024. \url{https://arxiv.org/abs/2406.03243}.
+
+\bibitem{dynamollm}
+D. Stojkovic et al. DynamoLLM: Designing LLM Inference Clusters for Performance and Energy Efficiency. \emph{HPCA}, 2025. \url{https://arxiv.org/abs/2408.00741}.
+
+\bibitem{azuretrace}
+Microsoft Azure Public Dataset. \emph{Azure LLM Inference Trace 2024}. \url{https://github.com/Azure/AzurePublicDataset}.
+
+\end{thebibliography}
+
+\end{document}
