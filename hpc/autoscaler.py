@@ -34,6 +34,8 @@ def submit_replica(detail: str = "") -> Optional[str]:
     cmd = ["sbatch", "--export=ALL", "hpc/vllm_replica.sbatch"]
     if os.environ.get("RELAY_REPLICA_JOB_NAME"):  # set by control.sbatch, so cleanup cancels only this run's replicas
         cmd[1:1] = [f"--job-name={os.environ['RELAY_REPLICA_JOB_NAME']}"]
+    if os.environ.get("RELAY_REPLICA_TIME"):  # set by control.sbatch for 2 hour runs only
+        cmd[1:1] = [f"--time={os.environ['RELAY_REPLICA_TIME']}"]
     try:
         res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
         # Parse: Submitted batch job 123456

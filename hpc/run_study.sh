@@ -3,18 +3,30 @@
 # Usage (from the repo root, on the Burst login shell):
 #   bash hpc/run_study.sh <study> [repeats]
 #   studies: c2    (c2 on sharegpt and azure_conv, 720 s; compare with the original c runs)
-#            hour  (a, b, c1, c2 on azure_conv_1h, azure_code_1h, sharegpt_1h; PATTERNS="..." picks some)
+#            hour  (a, b, c1, c2 on azure_conv_1h, azure_code_1h, sharegpt_1h; PATTERNS="..." picks traces,
+#                   STRATEGIES="c1 c2" picks strategies; also takes the 2 hour traces azure_conv_2h, azure_code_2h.
+#                   Uses MAX_REPLICAS=10 COLD_START_S=300 SCALE_DOWN_WINDOW_S=120 ROUTER_CANCEL_ON_DISCONNECT=1)
 #            azure_code (a, b, c1, c2 on azure_code), azure (a, b, c on azure_conv and azure_code),
 #            sharegpt (a, b, c), main, main3, sweep, warm (Locust patterns)
 #   c1 = Strategy C with the round robin router, c2 = Strategy C with the central queue router.
 # Override settings for the whole study on the command line, for example:
-#   MAX_REPLICAS=10 COLD_START_S=60 CHAIN=sharegpt PATTERNS=sharegpt_1h bash hpc/run_study.sh hour
+#   CHAIN=azconv2h PATTERNS=azure_conv_2h STRATEGIES="c1 c2" bash hpc/run_study.sh hour
 # Runs of one CHAIN (default: relay) go one at a time (--dependency=singleton on the job name relay-ctrl-<CHAIN>);
 # different chains run side by side. You can log out after submitting.
 # Runs whose folder already has requests.csv are skipped, so the script is safe to rerun.
 set -euo pipefail
 if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ] || [ $# -lt 1 ]; then
-  sed -n '2,15p' "$0"; exit 0
+  sed -n '2,16p' "$0"; exit 0
+fi
+# The hour study (1 and 2 hour runs) uses the settings of the 1 hour ShareGPT runs (jobs 82714-82716), so every
+# long run is comparable. Set before relay_env.sh, so they win over config/relay.env; a value given on the command
+# line still wins, and a warning is printed below.
+if [ "${1:-}" = "hour" ]; then
+  HOUR_DEFAULTS="MAX_REPLICAS=10 COLD_START_S=300 SCALE_DOWN_WINDOW_S=120 ROUTER_CANCEL_ON_DISCONNECT=1"
+  for kv in $HOUR_DEFAULTS; do
+    k="${kv%%=*}"
+    if [ -z "${!k+x}" ]; then export "$kv"; fi
+  done
 fi
 source hpc/relay_env.sh
 mkdir -p logs
@@ -28,6 +40,14 @@ CHAIN="${CHAIN:-relay}"
 echo "Replicas ${MIN_REPLICAS} to ${MAX_REPLICAS}, C horizon ${COLD_START_S} s, scale down window ${SCALE_DOWN_WINDOW_S} s"
 echo "Routing for a, b, c: ${ROUTER_POLICY}; c1: rr; c2: central queue. Cancel on disconnect ${ROUTER_CANCEL_ON_DISCONNECT}"
 echo "Chain relay-ctrl-${CHAIN}, results study ${RESULTS_STUDY:-$STUDY}"
+if [ "$STUDY" = "hour" ]; then
+  for kv in $HOUR_DEFAULTS; do
+    k="${kv%%=*}"
+    if [ "${!k}" != "${kv#*=}" ]; then
+      echo "[Warning] ${k}=${!k}, but the other 1 and 2 hour runs used ${kv#*=}: results will not be comparable" >&2
+    fi
+  done
+fi
 echo "=========================================================="
 
 SUBMITTED=()
@@ -55,8 +75,10 @@ run_one() {
   fi
 
   local job_id
+  local ctrl_time
+  ctrl_time="$(relay_control_time "$pat")"   # empty except for 2 hour runs
   job_id=$(sbatch --parsable --export=ALL --dependency=singleton --job-name="relay-ctrl-${CHAIN}" \
-    hpc/control.sbatch "$STUDY" "$strat" "$pat" "$rep" "$thresh")
+    ${ctrl_time:+--time="$ctrl_time"} hpc/control.sbatch "$STUDY" "$strat" "$pat" "$rep" "$thresh")
   echo "[Queued] job ${job_id}: ${strat} ${pat} r${rep} ${thresh:+t${thresh}} -> ${target_dir}"
   SUBMITTED+=("$job_id")
 }
@@ -73,7 +95,7 @@ case "$STUDY" in
     for pat in ${PATTERNS:-azure_conv_1h azure_code_1h sharegpt_1h}; do check_trace "$pat"; done
     for rep in $(seq 1 "${REPEATS:-1}"); do
       for pat in ${PATTERNS:-azure_conv_1h azure_code_1h sharegpt_1h}; do
-        for strat in a b c1 c2; do run_one "$strat" "$pat" "$rep"; done
+        for strat in ${STRATEGIES:-a b c1 c2}; do run_one "$strat" "$pat" "$rep"; done
       done
     done ;;
   azure_code)

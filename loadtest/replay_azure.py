@@ -30,6 +30,10 @@ TRACE_FILES = {
     "azure_conv_1h": AZURE / "azure_conv_20240515_24h_in_3600s_20rps.jsonl.gz",
     "azure_code_1h": AZURE / "azure_code_20240515_24h_in_3600s_20rps.jsonl.gz",
     "sharegpt_1h": SHAREGPT,
+    # 2 hour runs: two days (May 15-16) squeezed 24 times, the same squeeze and 20 req/s as the 1 hour runs. Build with
+    #   python3 datasets/prepare_azure.py --trace conv --window-hours 48 --duration-s 7200   (and --trace code)
+    "azure_conv_2h": AZURE / "azure_conv_20240515_48h_in_7200s_20rps.jsonl.gz",
+    "azure_code_2h": AZURE / "azure_code_20240515_48h_in_7200s_20rps.jsonl.gz",
 }
 # ShareGPT has no arrival times: the replay draws them. 720 s: 15 req/s, 60 req/s from 120 to 420 s, then 15.
 # The 1 hour run stretches the same shape 5 times: 60 req/s from 600 to 2100 s.
@@ -185,10 +189,11 @@ def main() -> None:
     trace_path = args.trace_file or TRACE_FILES[args.trace]
     if not trace_path.exists():
         hint = ""
-        if args.trace.endswith("_1h") and args.trace.startswith("azure"):
+        if args.trace.startswith("azure") and args.trace.endswith(("_1h", "_2h")):
             kind = args.trace.split("_")[1]
+            span = "--duration-s 3600" if args.trace.endswith("_1h") else "--window-hours 48 --duration-s 7200"
             hint = (f"\nBuild it once on Burst: bash datasets/join_raw.sh && "
-                    f"python3 datasets/prepare_azure.py --trace {kind} --duration-s 3600")
+                    f"python3 datasets/prepare_azure.py --trace {kind} {span}")
         raise SystemExit(f"Trace file not found: {trace_path}{hint}")
 
     if args.check_only:

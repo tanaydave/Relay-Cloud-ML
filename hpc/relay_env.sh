@@ -52,6 +52,12 @@ relay_router_for() {
   esac
 }
 
+# relay_control_time / relay_replica_time <pattern>: Slurm time limits for runs longer than the #SBATCH defaults
+# (control 02:30:00, replica 02:00:00). Empty for 720 s and 1 hour runs, so those submit exactly as before.
+# A 2 hour run needs the first replica alive for the whole replay, and the control job also waits up to 40 min for it.
+relay_control_time() { case "$1" in *_2h) echo "03:30:00" ;; esac; }
+relay_replica_time() { case "$1" in *_2h) echo "03:00:00" ;; esac; }
+
 # relay_run_dir <study> <strategy> <pattern> <repeat> [threshold]
 # Prints results/hpc/<study>/<strategy letter>_<pattern>_r<repeat>[_<variant>].
 # The variant joins, in order: c1 or c2, t<threshold>, and the routing if a, b or c do not use round robin.

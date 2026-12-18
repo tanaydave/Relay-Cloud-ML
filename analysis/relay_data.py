@@ -31,7 +31,8 @@ import coldstart  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PATTERN_SECONDS = {"steady": 600, "ramp": 600, "spike": 720, "sharegpt": 720, "azure_conv": 720, "azure_code": 720,
-                   "sharegpt_1h": 3600, "azure_conv_1h": 3600, "azure_code_1h": 3600}
+                   "sharegpt_1h": 3600, "azure_conv_1h": 3600, "azure_code_1h": 3600,
+                   "azure_conv_2h": 7200, "azure_code_2h": 7200}
 
 
 def users_at(pattern: str, t: np.ndarray) -> np.ndarray:

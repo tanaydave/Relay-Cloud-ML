@@ -65,6 +65,7 @@ echo "Replicas:   ${MIN_REPLICAS} to ${MAX_REPLICAS}; scale down window ${SCALE_
 echo "Strategy C: horizon ${COLD_START_S} s"
 echo "C2 router:  slots ${C2_SLOTS:-256}, weights queue ${C2_W_QUEUE:-1.0} kv ${C2_W_KV:-1.0}, new bonus ${C2_NEW_BONUS:-0.3} over ${C2_NEW_WINDOW_S:-120} s, hold ${C2_HOLD:-1} (used only by c2)"
 echo "Max len:    ${MAX_MODEL_LEN} tokens"
+echo "Time limit: replicas ${RELAY_REPLICA_TIME:-02:00:00 (default)}"
 echo "Time:       $TIMESTAMP_START"
 echo "=========================================================="
 
@@ -72,6 +73,7 @@ ROUTER_PORT=$((15000 + RANDOM % 10000))
 # This run's own registry folder and replica job name, so only its own replicas are seen and cancelled.
 export REGISTRY="${RELAY_SCRATCH}/registry/${SLURM_JOB_ID}"
 export RELAY_REPLICA_JOB_NAME="relay-vllm-${SLURM_JOB_ID}"
+export RELAY_REPLICA_TIME="$(relay_replica_time "$PATTERN")"   # empty except for 2 hour runs; autoscaler uses it too
 export ROUTER_URL="http://127.0.0.1:${ROUTER_PORT}"
 mkdir -p "$REGISTRY"
 rm -f "${REGISTRY}"/*
@@ -100,7 +102,8 @@ trap cleanup EXIT
 
 # 2. Start initial baseline replica (1 GPU)
 submit_baseline() {
-  BASE_JOB=$(sbatch --parsable --export=ALL --job-name="$RELAY_REPLICA_JOB_NAME" hpc/vllm_replica.sbatch | cut -d';' -f1)
+  BASE_JOB=$(sbatch --parsable --export=ALL --job-name="$RELAY_REPLICA_JOB_NAME" \
+    ${RELAY_REPLICA_TIME:+--time="$RELAY_REPLICA_TIME"} hpc/vllm_replica.sbatch | cut -d';' -f1)
   BASE_HELD=0
   echo "Submitted batch job ${BASE_JOB}"
 }

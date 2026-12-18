@@ -33,3 +33,4 @@ datasets/raw/
 
 # 1 hour Azure replay files: over GitHub's 100 MB limit; rebuild with datasets/prepare_azure.py --duration-s 3600
 datasets/azure/*_3600s_*.jsonl.gz
+datasets/azure/*_7200s_*.jsonl.gz
