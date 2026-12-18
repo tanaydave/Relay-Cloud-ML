@@ -1,0 +1,98 @@
+{
+  "events": [
+    {
+      "timestamp": 1797604084.6932018,
+      "event": "SCALE_UP_SUBMIT",
+      "job_id": "83853",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797604099.6963968,
+      "event": "SCALE_UP_SUBMIT",
+      "job_id": "83855",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797604159.6796172,
+      "event": "JOB_HELD_REPLACED",
+      "job_id": "83853",
+      "detail": "user env retrieval failed requeued held"
+    },
+    {
+      "timestamp": 1797604159.7256675,
+      "event": "SCALE_UP_SUBMIT",
+      "job_id": "83856",
+      "detail": "replaces held job 83853"
+    },
+    {
+      "timestamp": 1797604189.6557896,
+      "event": "JOB_START_RUNNING",
+      "job_id": "83855",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797604189.6568112,
+      "event": "JOB_REGISTERED",
+      "job_id": "83855",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797604249.7166002,
+      "event": "JOB_START_RUNNING",
+      "job_id": "83856",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797604249.7176335,
+      "event": "JOB_REGISTERED",
+      "job_id": "83856",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797604369.864847,
+      "event": "JOB_FIRST_HEALTHY",
+      "job_id": "83855",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797604399.940651,
+      "event": "JOB_FIRST_HEALTHY",
+      "job_id": "83856",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797604820.453225,
+      "event": "SCALE_DOWN_CANCEL",
+      "job_id": "83856",
+      "detail": ""
+    }
+  ],
+  "jobs": {
+    "83853": {
+      "submit_time": 1797604084.6931963,
+      "start_time": null,
+      "registry_time": null,
+      "healthy_time": null,
+      "end_time": 1797604159.7054353
+    },
+    "83856": {
+      "submit_time": 1797604159.7256606,
+      "start_time": 1797604249.7165942,
+      "registry_time": 1797604249.7176328,
+      "healthy_time": 1797604399.9406452,
+      "end_time": 1797604820.4532616
+    },
+    "83848": {
+      "submit_time": 1797604069.5522676,
+      "start_time": 1797604069.5522678,
+      "registry_time": 1797604069.552268,
+      "healthy_time": 1797604069.552268
+    },
+    "83855": {
+      "submit_time": 1797604099.6963916,
+      "start_time": 1797604189.6557844,
+      "registry_time": 1797604189.6568105,
+      "healthy_time": 1797604369.8648417
+    }
+  }
+}

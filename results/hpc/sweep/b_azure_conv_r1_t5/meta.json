@@ -1,0 +1,14 @@
+{
+  "platform": "nyu_hpc_burst",
+  "study": "sweep_b",
+  "strategy": "b",
+  "pattern": "azure_conv",
+  "repeat": 1,
+  "threshold": "5",
+  "model_id": "Qwen/Qwen2.5-7B-Instruct",
+  "cold_start_s": 90.0,
+  "max_replicas": 5,
+  "start_time": "2026-12-18T06:37:48+00:00",
+  "end_time": "2026-12-18T06:55:55+00:00",
+  "git_commit": "16acf2a5c876f13d4ff3d334939b10da1a7f0e86"
+}
