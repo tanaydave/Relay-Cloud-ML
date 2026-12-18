@@ -50,3 +50,6 @@ Every file, 2 to 3 lines each. Claude Code keeps this updated.
 - `docs/RUN_ON_NYU_HPC.md`: Complete NYU HPC Burst (OOD / Slurm) runbook, setup, smoke test, and study execution.
 - `docs/PROMPTS_STEP_BY_STEP.md`: Claude Code prompts, one per build step.
 - `docs/PROMPT_ALL_AT_ONCE.md`: one Claude Code prompt that builds everything.
+
+## Report
+- `report/report_fixes.tex`: LaTeX replacement text for each section of the draft report (abstract, task table, related work with references, exact strategy rules, metric definitions, result tables recomputed from `results/hpc/`, oscillation finding, limitations, conclusion). Paste each block over the matching section; needs `booktabs`, `tabularx`, `amsmath`, `url`. `%` comments mark rows still waiting on runs (A 1 hour, Azure conv 1 and 2 hour).
