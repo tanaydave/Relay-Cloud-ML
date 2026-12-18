@@ -3,9 +3,11 @@
 
 Standard library only. Implements:
   POST /v1/chat/completions  streaming (SSE) or not; emits max_tokens fake tokens
+  POST /v1/completions       the same fake answer, for the trace replay (loadtest/replay_azure.py)
   GET  /health               200 OK
   GET  /metrics              vllm:num_requests_waiting, vllm:num_requests_running,
-                             vllm:time_to_first_token_seconds histogram, process_cpu_seconds_total
+                             vllm:time_to_first_token_seconds histogram, process_cpu_seconds_total,
+                             vllm:gpu_cache_usage_perc (running / --max-seqs, a stand-in for KV cache use)
 At most --max-seqs requests run at once; the rest wait, which drives num_requests_waiting,
 so a queue builds when users exceed --max-seqs, as with vLLM --max-num-seqs.
 
@@ -30,6 +32,7 @@ class State:
     def __init__(self, max_seqs: int) -> None:
         self.lock = threading.Lock()
         self.slots = threading.Semaphore(max_seqs)
+        self.max_seqs = max_seqs
         self.waiting = 0
         self.running = 0
         self.ttft_counts = [0] * len(TTFT_BUCKETS)
@@ -60,6 +63,8 @@ class State:
                 f'vllm:time_to_first_token_seconds_bucket{{{lab},le="+Inf"}} {self.ttft_n}',
                 f"vllm:time_to_first_token_seconds_sum{{{lab}}} {self.ttft_sum:.6f}",
                 f"vllm:time_to_first_token_seconds_count{{{lab}}} {self.ttft_n}",
+                "# TYPE vllm:gpu_cache_usage_perc gauge",
+                f"vllm:gpu_cache_usage_perc{{{lab}}} {self.running / self.max_seqs:.4f}",
                 "# TYPE process_cpu_seconds_total counter",
                 f"process_cpu_seconds_total {time.process_time():.3f}",
             ]
@@ -93,7 +98,7 @@ def make_handler(state: State, args: argparse.Namespace) -> type[BaseHTTPRequest
                 self.send_plain(404, "not found")
 
         def do_POST(self) -> None:  # noqa: N802
-            if self.path != "/v1/chat/completions":
+            if self.path not in ("/v1/chat/completions", "/v1/completions"):  # same fake stream for both
                 self.send_plain(404, "not found")
                 return
             req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")

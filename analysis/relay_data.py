@@ -30,7 +30,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import coldstart  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-PATTERN_SECONDS = {"steady": 600, "ramp": 600, "spike": 720, "sharegpt": 720, "azure_conv": 720, "azure_code": 720}
+PATTERN_SECONDS = {"steady": 600, "ramp": 600, "spike": 720, "sharegpt": 720, "azure_conv": 720, "azure_code": 720,
+                   "sharegpt_1h": 3600, "azure_conv_1h": 3600, "azure_code_1h": 3600,
+                   "azure_conv_2h": 7200, "azure_code_2h": 7200}
 
 
 def users_at(pattern: str, t: np.ndarray) -> np.ndarray:
@@ -44,6 +46,8 @@ def users_at(pattern: str, t: np.ndarray) -> np.ndarray:
         users = np.where((t >= 120) & (t < 420), 60.0, 4.0)
     elif pattern == "sharegpt":
         users = np.where((t >= 120) & (t < 420), 60.0, 15.0)
+    elif pattern == "sharegpt_1h":
+        users = np.where((t >= 600) & (t < 2100), 60.0, 15.0)
     else:
         users = np.full_like(t, 20.0)
     return np.where((t >= 0) & (t < PATTERN_SECONDS.get(pattern, 720)), users, 0.0)

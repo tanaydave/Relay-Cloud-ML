@@ -12,9 +12,9 @@
 #SBATCH --output=logs/vllm-%j.out
 
 set -euo pipefail
-source config/relay.env
+source hpc/relay_env.sh
 
-REGISTRY="${RELAY_SCRATCH}/registry"
+REGISTRY="${REGISTRY:-${RELAY_SCRATCH}/registry}"   # set per run by control.sbatch
 mkdir -p "$REGISTRY" logs
 PORT=$((20000 + RANDOM % 20000))
 HOST=$(hostname)

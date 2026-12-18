@@ -1,0 +1,24 @@
+{
+  "events": [
+    {
+      "timestamp": 1797287086.834538,
+      "event": "SCALE_UP_SUBMIT",
+      "job_id": "78421",
+      "detail": ""
+    }
+  ],
+  "jobs": {
+    "78404": {
+      "submit_time": 1797287071.7164197,
+      "start_time": 1797287071.71642,
+      "registry_time": 1797287071.71642,
+      "healthy_time": 1797287071.71642
+    },
+    "78421": {
+      "submit_time": 1797287086.8345335,
+      "start_time": null,
+      "registry_time": null,
+      "healthy_time": null
+    }
+  }
+}

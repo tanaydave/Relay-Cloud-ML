@@ -1,0 +1,396 @@
+{
+  "events": [
+    {
+      "timestamp": 1797609322.470207,
+      "event": "SCALE_UP_SUBMIT",
+      "job_id": "83949",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797609382.5263884,
+      "event": "SCALE_UP_SUBMIT",
+      "job_id": "83950",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797609442.5215633,
+      "event": "JOB_START_RUNNING",
+      "job_id": "83949",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797609442.5274668,
+      "event": "JOB_REGISTERED",
+      "job_id": "83949",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797609487.6845932,
+      "event": "SCALE_UP_SUBMIT",
+      "job_id": "83951",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797609502.5813208,
+      "event": "JOB_START_RUNNING",
+      "job_id": "83950",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797609502.585925,
+      "event": "JOB_REGISTERED",
+      "job_id": "83950",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797609562.6437762,
+      "event": "JOB_START_RUNNING",
+      "job_id": "83951",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797609562.6444705,
+      "event": "JOB_REGISTERED",
+      "job_id": "83951",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797609593.7894657,
+      "event": "JOB_FIRST_HEALTHY",
+      "job_id": "83949",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797609607.8894734,
+      "event": "SCALE_DOWN_CANCEL",
+      "job_id": "83949",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797609667.7931209,
+      "event": "JOB_FIRST_HEALTHY",
+      "job_id": "83950",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797609727.85454,
+      "event": "JOB_FIRST_HEALTHY",
+      "job_id": "83951",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797609908.163378,
+      "event": "SCALE_UP_SUBMIT",
+      "job_id": "83997",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797610013.0750663,
+      "event": "JOB_START_RUNNING",
+      "job_id": "83997",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797610013.077245,
+      "event": "JOB_REGISTERED",
+      "job_id": "83997",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797610058.3227358,
+      "event": "SCALE_DOWN_CANCEL",
+      "job_id": "83951",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797610193.3728259,
+      "event": "JOB_FIRST_HEALTHY",
+      "job_id": "83997",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797610508.760295,
+      "event": "SCALE_DOWN_CANCEL",
+      "job_id": "83997",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797610959.105119,
+      "event": "SCALE_DOWN_CANCEL",
+      "job_id": "83950",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797610975.6606674,
+      "event": "SCALE_UP_SUBMIT",
+      "job_id": "84002",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797610989.173463,
+      "event": "SCALE_UP_SUBMIT",
+      "job_id": "84003",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797611004.2131965,
+      "event": "SCALE_UP_SUBMIT",
+      "job_id": "84004",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797611050.7354636,
+      "event": "SCALE_UP_SUBMIT",
+      "job_id": "84006",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797611094.204588,
+      "event": "JOB_HELD_REPLACED",
+      "job_id": "84003",
+      "detail": "user env retrieval failed requeued held"
+    },
+    {
+      "timestamp": 1797611094.2400975,
+      "event": "SCALE_UP_SUBMIT",
+      "job_id": "84007",
+      "detail": "replaces held job 84003"
+    },
+    {
+      "timestamp": 1797611094.2401326,
+      "event": "JOB_START_RUNNING",
+      "job_id": "84002",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797611094.242184,
+      "event": "JOB_REGISTERED",
+      "job_id": "84002",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797611184.193411,
+      "event": "JOB_START_RUNNING",
+      "job_id": "84007",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797611184.1941855,
+      "event": "JOB_REGISTERED",
+      "job_id": "84007",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797611259.3273036,
+      "event": "JOB_FIRST_HEALTHY",
+      "job_id": "84002",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797611304.2978802,
+      "event": "JOB_HELD_REPLACED",
+      "job_id": "84006",
+      "detail": "user env retrieval failed requeued held"
+    },
+    {
+      "timestamp": 1797611304.3339567,
+      "event": "SCALE_UP_SUBMIT",
+      "job_id": "84008",
+      "detail": "replaces held job 84006"
+    },
+    {
+      "timestamp": 1797611304.3339956,
+      "event": "JOB_START_RUNNING",
+      "job_id": "84004",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797611304.334638,
+      "event": "JOB_REGISTERED",
+      "job_id": "84004",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797611334.6428435,
+      "event": "JOB_FIRST_HEALTHY",
+      "job_id": "84007",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797611394.3934913,
+      "event": "JOB_HELD_REPLACED",
+      "job_id": "84008",
+      "detail": "user env retrieval failed requeued held"
+    },
+    {
+      "timestamp": 1797611394.432449,
+      "event": "SCALE_UP_SUBMIT",
+      "job_id": "84009",
+      "detail": "replaces held job 84008"
+    },
+    {
+      "timestamp": 1797611409.7792535,
+      "event": "SCALE_DOWN_CANCEL",
+      "job_id": "84007",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797611454.5273216,
+      "event": "JOB_FIRST_HEALTHY",
+      "job_id": "84004",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797611484.460437,
+      "event": "JOB_START_RUNNING",
+      "job_id": "84009",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797611484.461171,
+      "event": "JOB_REGISTERED",
+      "job_id": "84009",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797611664.6451895,
+      "event": "JOB_FIRST_HEALTHY",
+      "job_id": "84009",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797611860.0407915,
+      "event": "SCALE_DOWN_CANCEL",
+      "job_id": "84009",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797612310.4923484,
+      "event": "SCALE_DOWN_CANCEL",
+      "job_id": "84004",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797612760.863078,
+      "event": "SCALE_DOWN_CANCEL",
+      "job_id": "84002",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797612820.946285,
+      "event": "SCALE_UP_SUBMIT",
+      "job_id": "84082",
+      "detail": ""
+    },
+    {
+      "timestamp": 1797612895.815815,
+      "event": "JOB_HELD_REPLACED",
+      "job_id": "84082",
+      "detail": "user env retrieval failed requeued held"
+    },
+    {
+      "timestamp": 1797612895.8517194,
+      "event": "SCALE_UP_SUBMIT",
+      "job_id": "84085",
+      "detail": "replaces held job 84082"
+    }
+  ],
+  "jobs": {
+    "83949": {
+      "submit_time": 1797609322.4702024,
+      "start_time": 1797609442.521559,
+      "registry_time": 1797609442.5274658,
+      "healthy_time": 1797609593.7894595,
+      "end_time": 1797609607.8895118
+    },
+    "83951": {
+      "submit_time": 1797609487.684588,
+      "start_time": 1797609562.6437724,
+      "registry_time": 1797609562.6444697,
+      "healthy_time": 1797609727.8545356,
+      "end_time": 1797610058.3227665
+    },
+    "83997": {
+      "submit_time": 1797609908.163372,
+      "start_time": 1797610013.0750618,
+      "registry_time": 1797610013.0772436,
+      "healthy_time": 1797610193.372821,
+      "end_time": 1797610508.760324
+    },
+    "83950": {
+      "submit_time": 1797609382.5263836,
+      "start_time": 1797609502.5813167,
+      "registry_time": 1797609502.5859244,
+      "healthy_time": 1797609667.7931175,
+      "end_time": 1797610959.1051493
+    },
+    "84003": {
+      "submit_time": 1797610989.173458,
+      "start_time": null,
+      "registry_time": null,
+      "healthy_time": null,
+      "end_time": 1797611094.220823
+    },
+    "84006": {
+      "submit_time": 1797611050.735458,
+      "start_time": null,
+      "registry_time": null,
+      "healthy_time": null,
+      "end_time": 1797611304.3146737
+    },
+    "84008": {
+      "submit_time": 1797611304.3339493,
+      "start_time": null,
+      "registry_time": null,
+      "healthy_time": null,
+      "end_time": 1797611394.4087849
+    },
+    "84007": {
+      "submit_time": 1797611094.2400901,
+      "start_time": 1797611184.1934056,
+      "registry_time": 1797611184.1941848,
+      "healthy_time": 1797611334.642838,
+      "end_time": 1797611409.7792838
+    },
+    "84009": {
+      "submit_time": 1797611394.432443,
+      "start_time": 1797611484.4604316,
+      "registry_time": 1797611484.4611702,
+      "healthy_time": 1797611664.6451862,
+      "end_time": 1797611860.0408213
+    },
+    "84004": {
+      "submit_time": 1797611004.21319,
+      "start_time": 1797611304.333994,
+      "registry_time": 1797611304.3346374,
+      "healthy_time": 1797611454.5273147,
+      "end_time": 1797612310.492381
+    },
+    "84002": {
+      "submit_time": 1797610975.6606636,
+      "start_time": 1797611094.240132,
+      "registry_time": 1797611094.2421827,
+      "healthy_time": 1797611259.3272989,
+      "end_time": 1797612760.8631115
+    },
+    "84082": {
+      "submit_time": 1797612820.946279,
+      "start_time": null,
+      "registry_time": null,
+      "healthy_time": null,
+      "end_time": 1797612895.8310952
+    },
+    "83935": {
+      "submit_time": 1797609292.358749,
+      "start_time": 1797609292.3587492,
+      "registry_time": 1797609292.3587492,
+      "healthy_time": 1797609292.3587492
+    },
+    "84085": {
+      "submit_time": 1797612895.851713,
+      "start_time": null,
+      "registry_time": null,
+      "healthy_time": null
+    }
+  }
+}
