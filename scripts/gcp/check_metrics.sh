@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Print the vLLM metrics Relay depends on and warn if a name differs from CLAUDE.md.
+# Print the vLLM metrics Relay depends on and warn if a name differs from the one Relay expects.
 source "$(dirname "$0")/common.sh"
 
 usage() {
@@ -31,7 +31,7 @@ for name in 'vllm:num_requests_waiting' 'vllm:num_requests_running' 'vllm:time_t
   if echo "$metrics" | grep -q "^${name}"; then
     log "found ${name}"
   else
-    warn "${name} NOT found. CLAUDE.md, the KEDA query and the dashboard assume it. Update them to the real name."
+    warn "${name} NOT found. The autoscaler, the KEDA query and the dashboard assume it. Update them to the real name."
     status=1
   fi
 done

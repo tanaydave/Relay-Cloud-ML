@@ -1,242 +1,332 @@
-# Relay: Autoscaling LLM Inference
+# Relay: cold-start- and queue-aware autoscaling for LLM inference
 
-Relay serves one language model, `Qwen/Qwen2.5-1.5B-Instruct` in FP16, with vLLM, and compares two ways of
-adding and removing GPU replicas as traffic changes. NYU Cloud and Machine Learning course project, 3 people.
+Relay serves **Qwen2.5-7B-Instruct** with **vLLM** on NYU HPC Burst (Slurm, NVIDIA A100) and compares four ways
+to add and remove GPU replicas, and to route requests to them, under real bursty traffic.
 
-**Research question:** does scaling on waiting requests keep response times low with fewer GPU hours than
-scaling on CPU use?
+NYU Courant, CSCI-GA 3033-085 Cloud and Machine Learning, Fall 2026.
+Team: Manav Hemal Parikh, Tanay Dave, Ojashvi Saxena.
 
 | | |
-| --- | --- |
-| Presentation | Dec 10, 2026 |
-| Final report and code | Dec 18, 2026 |
-| Platform for all results | NYU HPC Burst (Slurm, A100 GPUs) |
-| Project rules | [`CLAUDE.md`](CLAUDE.md): scope, experiment spec, conventions. Wins when docs disagree. |
+|---|---|
+| Final report | [`report/main.tex`](report/main.tex) (one self-contained LaTeX file; compiles in Overleaf, no image files) |
+| Live demo | <https://relay-live-demo.vercel.app/analysis/live_demo.html> (browser replay of the recorded runs; source: [`analysis/live_demo.html`](analysis/live_demo.html)) |
+| Raw results | [`results/hpc/`](results/hpc/): 36 runs, one folder each |
+| Every file explained | [`docs/FILES.md`](docs/FILES.md) |
 
 ---
 
 ## Contents
 
-1. [Where things stand](#1-where-things-stand)
-2. [How we work together](#2-how-we-work-together)
-3. [The experiment](#3-the-experiment)
-4. [Dataset: Azure LLM Inference Trace 2024](#4-dataset-azure-llm-inference-trace-2024)
-5. [Running on NYU HPC](#5-running-on-nyu-hpc)
-6. [Analysing results](#6-analysing-results)
-7. [Repository layout](#7-repository-layout)
-8. [Other work in the repo](#8-other-work-in-the-repo)
+1. [What Relay compares](#1-what-relay-compares)
+2. [Main results](#2-main-results)
+3. [How it works](#3-how-it-works)
+4. [Repository layout](#4-repository-layout)
+5. [Setup on NYU HPC Burst](#5-setup-on-nyu-hpc-burst)
+6. [Running experiments](#6-running-experiments)
+7. [Reproducing the report's experiments](#7-reproducing-the-reports-experiments)
+8. [Results and analysis](#8-results-and-analysis)
+9. [Checks without a GPU](#9-checks-without-a-gpu)
+10. [Datasets](#10-datasets)
+11. [Settings](#11-settings)
+12. [Troubleshooting](#12-troubleshooting)
+13. [GCP design (not used for results)](#13-gcp-design-not-used-for-results)
 
 ---
 
-## 1. Where things stand
+## 1. What Relay compares
 
-Last updated Dec 3, 2026.
+| Design | Scales on | Router |
+|---|---|---|
+| **A**: CPU (Kubernetes HPA rule) | CPU use of the vLLM processes, target 60% | round robin |
+| **B**: queue (KEDA rule) | waiting requests per replica, threshold 5 | round robin |
+| **C1**: TAP-Scale | KV-cache use + waiting requests and their trend, projected one cold start ahead | round robin |
+| **C2**: TAP-Scale + central queue | same controller as C1 | one central first-come-first-served queue; the oldest request goes to the replica with the lowest load, KV-cache and age score |
 
-| Piece | Status |
-| --- | --- |
-| vLLM replica on an HPC A100 | Works (`hpc/vllm_replica.sbatch`) |
-| HPC router, autoscaler, control job | Built; first runs done (`results/hpc/`) |
-| Saved results for analysis | **Open:** runs write `requests.csv` only. The analysis also needs `meta.json`, `timeseries.csv` and `events.json` (see section 6) |
-| Traffic settings | **Open:** `loadtest/locustfile.py` uses a 120 user spike and 512 output tokens; the spec in `CLAUDE.md` says 60 users and 128 tokens. Team to decide, then make both match |
-| Calibration of thresholds | To do, before the main study |
-| Main study (18 runs) | To do |
-| Azure trace replay files | Prepared: conversation and coding, May 15 squeezed into 720 s (`datasets/azure/`) |
-| Azure replay in the load test | Not built yet: needs a traffic shape that sends requests at their trace times |
-| ShareGPT v3 prompts | Downloaded and prepared: 52,129 real prompts in `datasets/sharegpt/` |
-| Analysis and charts | Built (`analysis/`), tested on synthetic data |
-| GCP version | Tried, not used for results (section 8) |
+Every design runs between 1 and a maximum number of replicas. The autoscaler checks every 15 s and adds at most one replica per check.
+Each replica is one Slurm job with one A100.
 
-### Pending Tasks & Sensitivity Studies
-1. **Finish 3-strategy ShareGPT v3 runs (`a`, `b`, `c`):** `bash hpc/run_study.sh sharegpt` (currently running on `Qwen/Qwen2.5-7B-Instruct`, `MAX_REPLICAS=5`).
-2. **Run 3-strategy Azure 2024 trace runs (`azure_conv`, `azure_code`):** `bash hpc/run_study.sh azure`.
-3. **SLO TTFT Sensitivity Study (`{1s, 2s, 5s, 10s}`):** Post-process `requests.csv` across runs to compare SLO violation rates under tighter vs. relaxed TTFT targets (no extra GPU runs needed).
-4. **Queue Threshold Sweep (`{2, 5, 10, 50}`):** Test Strategy B sensitivity to `QUEUE_THRESHOLD` (`sbatch --export=ALL hpc/control.sbatch sweep b sharegpt 1 <threshold>`).
-5. **Run Analysis & Cold-Start Breakdown:** `python3 analysis/coldstart.py --platform hpc` and `python3 analysis/make_charts.py --platform hpc`.
-6. **Queue-Aware Routing (JSQ) in `hpc/router.py`:** Add an optional `--routing jsq` mode that routes new requests to the replica with the fewest active/waiting requests instead of round-robin.
+## 2. Main results
 
----
+All numbers are from `results/hpc/` and are recomputed by `analysis/report_metrics.py`. The report defines each metric and gives its denominator.
 
-## 2. How we work together
+| Workload | A | B | C1 | C2 |
+|---|---|---|---|---|
+| Azure conversation, 1 hour, up to 10 GPUs: requests served within 2 s | 0.0% | 64.3% | **89.0%** | 88.2% |
+| Azure conversation, 12 min, up to 3 GPUs: requests completed | 8.8% | 18.3% | 30.5% | **65.4%** |
+| ShareGPT, 1 hour, up to 10 GPUs: requests completed | 34.6% | 51.8% | 55.3% | **60.3%** |
 
-- **One shared branch: `main`.** Make a short branch for each change, open a pull request, and have one teammate look before merging.
-- **Never commit** `config/relay.env`, keys or tokens. Copy `config/relay.env.example` to `config/relay.env` and fill in your own NetID.
-- **Results are committed:** one folder per run under `results/hpc/`. Do not edit a finished run; delete the folder and rerun instead.
-- **GPU hours:** the course account has 300. Cancel what you start: `scancel -u $USER -n relay-vllm`.
-- **New files** get a 2 to 3 line entry in [`docs/FILES.md`](docs/FILES.md), so anyone can explain any file.
+- **CPU never scales.** Under A, the vLLM processes' CPU use stays far below 60% while the GPU is saturated.
+- **Routing matters as much as scaling.** C2 completes up to 2.1× as many requests as C1 with the same controller and the same GPUs.
+- **The scale-down window needs care.** A 120 s cooldown made the queue-driven policies remove GPUs they had just started. A 400 to 450 s window removed most of this oscillation for TAP-Scale, served 5 to 8 points more requests, and used 3 to 18% less allocated GPU time.
+- **Cold starts are slow.** A new replica needs a median of 240 s to become ready: 90 s for Slurm to start the job, then about 150 s to load the model.
 
----
+## 3. How it works
 
-## 3. The experiment
-
-### Three strategies
-All three run with 1 to 3 replicas, a check every 15 s, and a 120 s wait before scaling down.
-
-| Strategy | Scales on | Scales up when |
-| --- | --- | --- |
-| **A, resource based** (like Kubernetes HPA) | average CPU use of the vLLM replicas | above 60 percent (set after calibration) |
-| **B, load based** (like KEDA) | `sum(vllm:num_requests_waiting)` per replica | more than 5 waiting per replica |
-| **C, token-aware predictive (TAP-Scale)** | `vllm:gpu_cache_usage_perc` ($\Omega$) + EWMA velocity $\hat{\Omega}(t + T_{\text{cold}})$ | projected $\hat{\Omega} > 0.80$ (60s ahead of cold start) |
-
-### Real Dataset Workloads & Traffic Routing (Primary Evaluation)
-Instead of artificial step-function user spikes, our primary 3-strategy evaluation replays real production arrival timestamps and token-length distributions across **3 dataset workloads**:
-
-| Test / Workload | Source & File | Traffic & Token Profile | Length |
-| :--- | :--- | :--- | :--- |
-| **`azure_conv`** | `datasets/azure/azure_conv_20240515_24h_in_720s_20rps.jsonl.gz` | 24h Azure Conversation trace squeezed to 720s (~20 RPS, 2× daily swing; prefill-heavy: median 998 prompt / 40 answer tokens) | 720 s |
-| **`azure_code`** | `datasets/azure/azure_code_20240515_24h_in_720s_20rps.jsonl.gz` | 24h Azure Coding trace squeezed to 720s (~20 RPS, 12× swing from 4 to 46 RPS; high burstiness) | 720 s |
-| **`sharegpt`** | `datasets/sharegpt/sharegpt_v3_first_turns.jsonl.gz` | 52,129 real ChatGPT first-turn prompts (decode-heavy: median 28 prompt / 251 answer tokens) | configurable |
-
-**How traffic is routed into the model:**
-1. **Timestamp-Accurate Dispatch (`loadtest/replay_azure.py`):** Reads the prepared `.jsonl.gz` trace and fires each request asynchronously at its exact `offset_s` arrival timestamp—even if earlier requests are still running—preserving real Poisson bursts and daily curves.
-2. **Exact Token Reproduction:** Each request is sent to `/v1/completions` (`stream=True`, `temperature=0`, `max_tokens=generated_tokens`, `ignore_eos=True`) using real ShareGPT text sliced to exact `ContextTokens`.
-3. **Health-Checked Round-Robin Proxy (`hpc/router.py`):** Every 5 s, the router reads `/scratch/$USER/relay/registry/`, checks `/health` on each active Slurm A100 replica, and round-robins streaming requests across healthy GPUs while `hpc/autoscaler.py` polls `/metrics` every 15 s and scales replicas via `sbatch`/`scancel`.
-
-*(Synthetic Locust shapes `steady` [8 users, 600s], `ramp` [2→60 users, 600s], and `spike` [4→60→4 users, 720s] remain in `loadtest/locustfile.py` for calibration and baseline checks.)*
-
-### Studies
-1. **3-Strategy Azure Evaluation (`hpc/run_study.sh azure`):** strategies `a`, `b`, `c` × `azure_conv`, `azure_code`.
-2. **Main Synthetic Study (`hpc/run_study.sh main` / `main3`):** strategies `a`, `b` (and `c`) × `steady`, `ramp`, `spike` × 3 repeats.
-3. **Cold start breakdown:** for every scale up, how long went to the Slurm queue (`CF`/`PD`) and to loading the model.
-4. **Threshold sweep:** strategy `b`, spike, thresholds 2, 5 and 10 × 2 repeats.
-
-### What we measure
-SLO violation rate (share of requests whose time to first token is over 2 s), p50 and p95 latency, failed
-requests, time to scale, and GPU hours. Exact definitions: the docstring of `analysis/relay_data.py`.
-
----
-
-## 4. Dataset: Azure LLM Inference Trace 2024
-
-We use the production trace that Microsoft published with the **DynamoLLM** paper, so one traffic pattern
-comes from real users instead of a made-up shape.
-
-- **Paper:** Stojkovic, Zhang, Goiri, Torrellas, Choukse. *DynamoLLM: Designing LLM Inference Clusters for
-  Performance and Energy Efficiency.* HPCA 2025. [arXiv 2408.00741](https://arxiv.org/abs/2408.00741)
-- **Data:** [Azure/AzurePublicDataset, AzureLLMInferenceDataset2024](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2024.md),
-  CC-BY license. Two CSV files, conversation (`AzureLLMInferenceTrace_conv_1week.csv`) and coding
-  (`AzureLLMInferenceTrace_code_1week.csv`), collected May 2024.
-- **Columns:** `TIMESTAMP` (when the request arrived), `ContextTokens` (prompt length), `GeneratedTokens`
-  (answer length). No prompt text, for privacy.
-
-### What the conversation trace looks like
-Measured by us on Dec 3, 2026 from the full file (1.1 GB):
-
-| | |
-| --- | --- |
-| Requests | 27.3 million, May 12 to 18, 2024 |
-| Arrival rate | 45 per second on average; per minute, 17 to 85 per second |
-| Daily cycle | about 33 per second at night (UTC) up to 59 per second in the afternoon |
-| Fastest change | 1.7× within 15 minutes; no sudden spikes at minute scale |
-| Prompt length | median 937 tokens, mean 1,634, 99th percentile 6,654 |
-| Answer length | median 40 tokens, mean 106, 99th percentile 693 |
-| Fits in 4,096 tokens (prompt + answer) | 90.3 percent of requests |
-
-Real requests are mostly **long prompts with short answers**, unlike our fixed 128 token test requests,
-and real traffic changes **slowly** over the day. Both are reasons to test on it next to the spike pattern.
-
-Prepared replay files are in `datasets/azure/` (`azure_conv_20240515_24h_in_720s_20rps.jsonl.gz` and `azure_code_20240515_24h_in_720s_20rps.jsonl.gz`, built by `datasets/prepare_azure.py`).
-The coding trace changes 12× over the squeezed day (4 to 46 requests per second), the conversation trace only 2×.
-
-### How we will replay it
-1. **Shorter and smaller:** a full day of traffic squeezed into about 12 minutes, keeping a random share of requests
-   so the busiest part needs about 3 replicas. Arrival order, the daily shape and every token length stay real.
-2. **Exact prompt lengths without the text:** vLLM's `/v1/completions` accepts a prompt as a list of token IDs,
-   so each request sends `ContextTokens` random token IDs and asks for exactly `GeneratedTokens` tokens
-   (`max_tokens` plus `ignore_eos`).
-3. **Requests arrive on schedule:** each request is sent at its scheduled time, even if earlier ones are still running,
-   which is how real users arrive.
-4. **Long prompts:** raise `MAX_MODEL_LEN` to 8,192 (keeps about 99 percent), and record the rest as dropped.
-
-Every choice (time window, how much time is squeezed, share kept, cap) is saved next to the replay file and in
-each run's `meta.json`. The 1.1 GB source file is not committed; only the small replay file is.
-
-### ShareGPT v3 (downloaded and prepared)
-Real ChatGPT conversations (`datasets/sharegpt/sharegpt_v3_first_turns.jsonl.gz`, 52,129 kept first-turn requests, Apache-2.0) filtered like vLLM's `benchmark_serving.py`: median prompt 28 tokens, median answer 251 tokens (decode-heavy, complementing Azure's prefill-heavy trace). Rebuild with `pip install tokenizers && python3 datasets/prepare_sharegpt.py`.
-
----
-
-### Full raw downloads (`datasets/raw_parts/`)
-The three original files are also in the repo, gzip compressed and split into pieces under GitHub's 100 MB limit
-(7 pieces, 521 MB). Rebuild them in `datasets/raw/` with `bash datasets/join_raw.sh`; it checks every file against
-`datasets/raw_parts/SHA256SUMS`.
-
-| File | Size | Pieces |
-| --- | --- | --- |
-| `AzureLLMInferenceTrace_conv_1week.csv` | 1.1 GB, 27.3 million requests | 3 |
-| `AzureLLMInferenceTrace_code_1week.csv` | 692 MB, 16.8 million requests | 2 |
-| `ShareGPT_V3_unfiltered_cleaned_split.json` | 673 MB, 94,145 conversations | 2 |
-
-## 5. Running on NYU HPC
-
-Full step-by-step guide: **[`docs/RUN_ON_NYU_HPC.md`](docs/RUN_ON_NYU_HPC.md)**. The short version:
-
-| Step | Command | Done when |
-| --- | --- | --- |
-| 1. Get the code | `git clone` the repo, or `git pull origin main` | |
-| 2. Settings | `cp config/relay.env.example config/relay.env`, set `NETID` and `VLLM_TAG` | |
-| 3. Python packages | `pip install --user -r requirements.txt` | |
-| 4. Image and model, once | `bash hpc/download_model.sh` | it prints `model ready at ...` |
-| 5. Test one GPU replica | `sbatch hpc/vllm_replica.sbatch`, then `tail -f logs/vllm-*.out` | `Application startup complete`; then `scancel` it |
-| 6. One run | `sbatch hpc/control.sbatch main b spike 1` | a folder in `results/hpc/main/` |
-| 7. Strategy A and B once | `bash hpc/run_ab_once.sh` | two folders, about 26 minutes |
-| 8. Whole main study | `bash hpc/run_study.sh main` | 18 folders |
-
-Watch with `squeue -u $USER`. Stop everything: `scancel -u $USER -n relay-ctrl; scancel -u $USER -n relay-vllm`.
-
----
-
-## 6. Analysing results
-
-```bash
-pip install -r requirements.txt
-python3 analysis/coldstart.py --platform hpc        # results/hpc/coldstart.csv, one row per scale up
-python3 analysis/make_charts.py --platform hpc      # charts in analysis/figures/, summary tables
+```
+                 Control job (one Slurm job)                              GPU replica jobs (1 A100 each)
+ ┌────────────────────────────────────────────────────────┐            ┌──────────────────────────────┐
+ │ loadtest/replay_azure.py ──HTTP──► hpc/router.py (RR)   │ ─requests─►│ vLLM replica 1 (baseline)    │
+ │   (sends each request at        or hpc/router_jsq.py (C2) │            │ vLLM replica 2               │
+ │    its trace time)                                     │            │ ...                          │
+ │ hpc/autoscaler.py ── every 15 s: /health, /metrics ─────────────────►│ vLLM replica n (n <= max)    │
+ │   A / B / C rule ── sbatch / scancel ──► Slurm ─────── starts/stops ─►└──────────────────────────────┘
+ └────────────────────────────────────────────────────────┘                 │ each writes host:port to
+                         ▲  router and autoscaler read the registry          ▼
+                         └────────────── registry folder on /scratch (one file per replica)
 ```
 
-The analysis reads every run folder under `results/hpc/<study>/<run>/` that has all four files:
+One run is one `sbatch hpc/control.sbatch <study> <strategy> <pattern> <repeat>`. The control job:
 
-| File | Contents |
-| --- | --- |
-| `meta.json` | all settings, start and end times, git commit, platform |
-| `requests.csv` | `start, ttft_s, latency_s, ok` per request |
-| `timeseries.csv` | every 15 s: `time, replicas_ready, waiting, running, cpu, gpu_nodes, p95_ttft` |
-| `events.json` | when each replica job was submitted, started and became healthy (format: docstring of `analysis/coldstart.py`) |
+1. loads `config/relay.env`; a setting given on the command line wins;
+2. starts the router;
+3. starts the baseline replica (`hpc/vllm_replica.sbatch`) and waits until vLLM answers `/health`;
+4. starts the autoscaler and then the trace replay;
+5. when the replay ends, writes `meta.json`, `timeseries.csv` and `events.json` and cancels all of the run's replicas. An exit trap does this even if the job is killed.
 
-Folders without `meta.json` are skipped, so the current runs in `results/hpc/` do not show up yet.
+`hpc/control_gpu.sbatch` takes the same arguments. It runs the control processes on the baseline replica's A100 node instead of a CPU node, which avoids system cancellations of long CPU jobs. It was used for the one-hour Azure runs.
 
-To try the charts without real runs: `python3 analysis/make_synthetic.py`, then
-`python3 analysis/make_charts.py --platform synthetic`. These numbers are fake; never report them.
-`scripts/check_local.sh` runs every check that needs no GPU.
-
----
-
-## 7. Repository layout
+## 4. Repository layout
 
 | Path | What it is |
-| --- | --- |
-| `CLAUDE.md` | Project rules: scope, experiment spec, conventions |
-| `docs/RUN_ON_NYU_HPC.md` | Complete NYU HPC Burst runbook, step by step |
-| `config/relay.env.example` | Every setting; copy to `config/relay.env` (never committed) |
-| `hpc/` | Slurm jobs: `vllm_replica.sbatch` (one GPU replica), `router.py`, `autoscaler.py`, `control.sbatch` (one run), `run_study.sh`, `run_ab_once.sh`, `download_model.sh` |
-| `datasets/` | Workload datasets: ShareGPT v3 prompts and Azure trace replay files (`prepare_sharegpt.py`, `prepare_azure.py`); full raw downloads in `raw_parts/`, rebuilt by `join_raw.sh` |
-| `loadtest/` | `locustfile.py` (traffic shapes), `prompts.json`, `mock_server.py` (fake vLLM for testing), `smoke_test.py` |
-| `analysis/` | Metric definitions, cold start breakdown, charts, notebook |
-| `results/` | One folder per run, committed |
-| `docs/` | `FILES.md` (every file explained), run guides, research notes |
-| `k8s/`, `scripts/gcp/`, `monitoring/` | GCP attempt, not used for results |
-| `research_direction/` | TAP-Scale research extension, simulation only |
-| `report/` | Report and slide material |
+|---|---|
+| `hpc/` | Everything that runs on Burst: `control.sbatch`, `control_gpu.sbatch` (one run), `vllm_replica.sbatch` (one GPU replica), `autoscaler.py` (A, B, C), `router.py` (round robin), `router_jsq.py` (C2 central queue), `run_study.sh` (a chain of runs), `relay_env.sh` (settings), `download_model.sh`, `router_selftest.sh`, `run_ab_once.sh` |
+| `loadtest/` | `replay_azure.py` (trace replay client used for all results), `locustfile.py` (synthetic steady, ramp and spike shapes), `mock_server.py` (fake vLLM for testing), `smoke_test.py`, `prompts.json` |
+| `datasets/` | `prepare_azure.py`, `prepare_sharegpt.py`, the prepared replay files (`azure/`, `sharegpt/`) and the raw downloads split into parts (`raw_parts/`, joined by `join_raw.sh`) |
+| `analysis/` | `report_metrics.py` (every number in the report), `relay_data.py`, `coldstart.py`, `make_charts.py`, notebook, `live_demo.html` |
+| `results/hpc/` | One folder per run (Section 8) |
+| `report/main.tex` | Final report |
+| `config/relay.env.example` | Every setting. Copy it to `config/relay.env`, which is never committed |
+| `k8s/`, `scripts/gcp/`, `monitoring/`, `docs/RUN_ON_GCP.md` | GKE design (HPA, KEDA, Prometheus); not used for results (Section 13) |
+| `research_direction/` | Early offline simulator of TAP-Scale, written before the live controller in `hpc/autoscaler.py`; not used for results |
+| `scripts/check_local.sh` | Every check that needs no GPU and no cloud account |
+| `docs/FILES.md` | 2 to 3 lines on every file |
 
----
+## 5. Setup on NYU HPC Burst
 
-## 8. Other work in the repo
+**You need:** an NYU HPC account on the course allocation `csci_ga_3033_085-2026fa`, a Burst shell (Open OnDemand → Clusters → Burst Shell Access, or `ssh` to the Burst login node), and about 30 GB free in `/scratch/$USER` for the container image and model weights.
 
-### GCP attempt (not used for results)
-We first designed Relay for Google Kubernetes Engine: HPA for Strategy A, KEDA for Strategy B, Prometheus for
-metrics, and one A100 split into 3 MIG slices after our L4 GPU quota was denied. The team then moved every
-experiment to NYU HPC. The manifests and scripts are kept in `k8s/`, `scripts/gcp/` and `monitoring/`, with the
-guide in [`docs/RUN_ON_GCP.md`](docs/RUN_ON_GCP.md). They have not run on a real cluster.
+All commands run on the Burst login shell, from the repo root.
 
-### TAP-Scale research extension
-`research_direction/` proposes the Strategy C autoscaler (`TAPScaleController`) that scales on how full
-vLLM's GPU memory cache is and predicts demand ahead of the GPU start-up delay. Its offline discrete-event simulator is kept in `research_direction/`, while live Strategy C is wired directly into `hpc/autoscaler.py --strategy c` for real A100 testing on NYU HPC.
+```bash
+# 1. Get the code
+cd ~
+git clone https://github.com/tanaydave/Relay-Cloud-ML.git
+cd Relay-Cloud-ML
+
+# 2. Settings: copy the template and put in your NetID (vLLM is already pinned to v0.6.3.post1)
+cp config/relay.env.example config/relay.env
+sed -i "s/REPLACE_WITH_YOUR_NETID/$USER/g" config/relay.env
+chmod +x hpc/*.sh scripts/*.sh datasets/*.sh
+
+# 3. Python environment in /scratch (home has a small quota)
+python3 -m venv /scratch/$USER/relay_env
+source /scratch/$USER/relay_env/bin/activate
+pip install --upgrade pip
+pip install -r requirements.txt
+
+# 4. One time: pull the vLLM container as an Apptainer image and download Qwen2.5-7B-Instruct to /scratch
+bash hpc/download_model.sh
+```
+
+**Step 4 succeeded** when it prints `model ready at /scratch/<netid>/models/Qwen2.5-7B-Instruct`. It downloads about 25 GB, so it can take 15 minutes or more.
+
+Activate the environment in every new shell: `source /scratch/$USER/relay_env/bin/activate`.
+
+### Test one GPU replica (about 5 minutes, uses one A100)
+
+```bash
+sbatch hpc/vllm_replica.sbatch            # prints: Submitted batch job <id>
+squeue -u $USER                           # wait for state R
+tail -f logs/vllm-<id>.out                # wait for: Application startup complete
+ep=$(cat /scratch/$USER/relay/registry/<id>)   # host:port the replica registered
+curl -s http://$ep/v1/completions -H 'Content-Type: application/json' \
+  -d '{"model":"Qwen/Qwen2.5-7B-Instruct","prompt":"Hello","max_tokens":16}'
+scancel <id>                              # always release the GPU
+```
+
+**It works** when `curl` returns JSON with a `choices` field. The model loads in about 2.5 minutes after the job starts.
+
+### Test the routers without a GPU (about 2 minutes)
+
+```bash
+bash hpc/router_selftest.sh
+```
+
+This starts fake vLLM servers and checks round robin, the C2 central queue, cancellation and the new-replica bonus. **It works** when every line says PASS.
+
+## 6. Running experiments
+
+### One run
+
+```bash
+sbatch hpc/control.sbatch <study> <strategy> <pattern> <repeat> [threshold]
+#   study:    a results subfolder name, e.g. hour, c2, sweep
+#   strategy: a | b | c1 | c2      (c is the same as c1)
+#   pattern:  azure_conv, azure_code, sharegpt          (720 s)
+#             azure_conv_1h, azure_code_1h, sharegpt_1h (1 hour)
+#             steady, ramp, spike                       (synthetic Locust shapes)
+#   repeat:   1, 2, ...
+```
+
+Override any setting for one run by putting it in front, for example:
+
+```bash
+MAX_REPLICAS=10 COLD_START_S=300 sbatch hpc/control.sbatch hour c2 sharegpt_1h 1
+```
+
+**The run succeeded** when `results/hpc/<study>/<run>/` contains `meta.json`, `requests.csv`, `timeseries.csv` and `events.json`.
+A 720 s run takes about 20 minutes. A one-hour run takes about 70 minutes, plus the time spent waiting in the Slurm queue.
+
+### A whole study
+
+```bash
+bash hpc/run_study.sh <study>      # e.g. hour, c2, azure, azure_code, sharegpt, sweep
+bash hpc/run_study.sh --help       # every study and option
+```
+
+The runs of a study go one at a time, as a Slurm dependency chain, so you can log out after submitting.
+Runs that already have `requests.csv` are skipped, so the script is safe to rerun.
+Give different `CHAIN=name` values to run two studies side by side.
+
+### Watch and stop
+
+```bash
+squeue -u $USER                          # relay-ctrl-* = control jobs, relay-vllm-* = replicas
+tail -f logs/control-<jobid>.out         # progress of one run
+tail -f logs/autoscaler-<jobid>.log      # every 15 s decision
+
+# stop everything and release all GPUs (cancels every relay-* job of yours)
+squeue -u $USER -h -o '%i %j' | awk '$2 ~ /^relay-/ {print $1}' | xargs -r scancel
+```
+
+## 7. Reproducing the report's experiments
+
+The experiment map table in the report lists every setting. These commands reproduce each experiment. Each one writes into the folder shown.
+
+| Exp. | What | Command | Folder |
+|---|---|---|---|
+| E1 | Azure conv, 720 s, max 3 GPUs | `MAX_REPLICAS=3 COLD_START_S=60 ROUTER_CANCEL_ON_DISCONNECT=0 sbatch hpc/control.sbatch azure <a\|b\|c> azure_conv 1`, and the same with `c2` and study `c2` | `azure/`, `c2/` |
+| E2 | ShareGPT, 720 s, max 3 GPUs | as E1 with pattern `sharegpt` | `sharegpt/`, `c2/` |
+| E3 | ShareGPT, 1 hour, max 10 GPUs | B, C1, C2: `MAX_REPLICAS=10 COLD_START_S=300 SCALE_DOWN_WINDOW_S=400 ROUTER_CANCEL_ON_DISCONNECT=1 RESULTS_STUDY=hour_sdw400 sbatch hpc/control_gpu.sbatch hour <b\|c1\|c2> sharegpt_1h 1`; A: `MAX_REPLICAS=10 COLD_START_S=300 SCALE_DOWN_WINDOW_S=120 ROUTER_CANCEL_ON_DISCONNECT=1 sbatch hpc/control_gpu.sbatch hour a sharegpt_1h 1` | `hour_sdw400/`, `hour/` (A) |
+| E4 | Azure conv, 1 hour, max 10 GPUs | `MAX_REPLICAS=10 COLD_START_S=300 SCALE_DOWN_WINDOW_S=400 ROUTER_CANCEL_ON_DISCONNECT=1 sbatch hpc/control_gpu.sbatch hour <a\|b\|c1\|c2> azure_conv_1h 1` (build the 1-hour trace first, Section 10) | `hour/` |
+| E5 | Scale-down window 120 / 400 / 450 s | 120 s: `PATTERNS=sharegpt_1h STRATEGIES="b c1 c2" bash hpc/run_study.sh hour`; 400 s: the E3 runs; 450 s: `MAX_REPLICAS=10 COLD_START_S=300 SCALE_DOWN_WINDOW_S=450 ROUTER_CANCEL_ON_DISCONNECT=1 RESULTS_STUDY=hour_sdw450 sbatch hpc/control.sbatch hour <c1\|c2> sharegpt_1h 1` | `hour/`, `hour_sdw400/`, `hour_sdw450/` |
+| E6 | C2 horizon sweep | `MAX_REPLICAS=3 COLD_START_S=<180\|220\|300> ROUTER_CANCEL_ON_DISCONNECT=0 RESULTS_STUDY=tcold/tcold_<T> sbatch hpc/control.sbatch c2 c2 azure_conv 1` | `tcold/` |
+| E7 | B threshold sweep | `MAX_REPLICAS=5 ROUTER_CANCEL_ON_DISCONNECT=0 sbatch hpc/control.sbatch sweep b azure_conv 1 <2\|5\|10>` | `sweep/` |
+| E8 | Azure code | max 3: `MAX_REPLICAS=3 COLD_START_S=<60\|300> ROUTER_CANCEL_ON_DISCONNECT=0 sbatch hpc/control.sbatch azure_code <a\|b\|c> azure_code 1`; max 7: the same with `MAX_REPLICAS=7 ROUTER_CANCEL_ON_DISCONNECT=1 RESULTS_STUDY=azure_code_max7` | `azure_code/`, `azure_code_max7/` |
+
+Every run's `meta.json` records the exact settings and Git commit it ran with. Use those values if a table and this list ever disagree.
+The earliest runs (E1 and E2 A, B, C; E7) were made before `meta.json` recorded settings, with an older router that never cancels requests (same as `ROUTER_CANCEL_ON_DISCONNECT=0`). The E8 C runs carry an `_h60` or `_h300` suffix, which the current scripts do not add.
+Each configuration ran once. Results on a shared cluster vary from run to run (report Section 8, E7).
+
+## 8. Results and analysis
+
+### Run folder
+
+```
+results/hpc/<study>/<strategy>_<pattern>_r<repeat>[_c1|_c2|_t<threshold>]/
+  meta.json        every setting, Slurm job id, Git commit, start and end time
+  requests.csv     one row per request: start, ttft_s, latency_s, ok
+  timeseries.csv   every 15 s: replicas_ready, waiting, running, cpu, KV-cache use, router queue
+  events.json      every scale action and job state change (submit, running, healthy, cancel, held)
+```
+
+`ok = 1` means HTTP 200, at least one streamed token, and the full answer within the client's 120 s timeout.
+
+### Recompute the report's numbers (standard library only, a few seconds)
+
+```bash
+python3 analysis/report_metrics.py                        # all runs → results/hpc/report_metrics.csv
+python3 analysis/report_metrics.py --filter hour_sdw450   # one study
+```
+
+This prints completion, SLO attainment (2, 10 and 30 s), p50 and p95 TTFT and latency, ready and allocated GPU-hours, peak queue and scale actions for each run, and then the cold-start breakdown over all 177 scale-ups.
+**It works** when the last lines show `total n=177 ... median 240`.
+
+### Charts and notebook
+
+```bash
+python3 analysis/coldstart.py --platform hpc     # results/hpc/coldstart.csv, one row per scale-up
+python3 analysis/make_charts.py --platform hpc   # PNG charts in analysis/figures/
+jupyter notebook analysis/relay_analysis.ipynb
+```
+
+The report's charts are drawn by pgfplots inside `report/main.tex` from these same run files, so the report needs no image files.
+
+## 9. Checks without a GPU
+
+These run on any laptop and cost nothing:
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
+bash scripts/check_local.sh --quick   # syntax of every script, Python compile, k8s templates, secrets not tracked
+bash scripts/check_local.sh           # also: mock vLLM server + load test + analysis on synthetic data
+```
+
+**It works** when every line says PASS. The synthetic numbers only test the code; they are not results.
+
+## 10. Datasets
+
+| Workload | Source | File | Prepared by |
+|---|---|---|---|
+| `azure_conv`, `azure_code` (720 s) | Azure LLM Inference Trace 2024, 15 May 2024, squeezed 120×, thinned to 20 req/s | `datasets/azure/*_720s_20rps.jsonl.gz` (committed) | `datasets/prepare_azure.py` |
+| `azure_conv_1h`, `azure_code_1h` | same day, squeezed 24× | `datasets/azure/*_3600s_20rps.jsonl.gz` (**not committed**: over GitHub's 100 MB limit) | `datasets/prepare_azure.py --duration-s 3600` |
+| `sharegpt`, `sharegpt_1h` | ShareGPT V3, first turns, vLLM benchmark filters (52,129 prompts); 15 req/s with a 60 req/s surge | `datasets/sharegpt/sharegpt_v3_first_turns.jsonl.gz` (committed) | `datasets/prepare_sharegpt.py` |
+
+The Azure trace has no prompt text, only token counts. Each prompt is cut from real ShareGPT text to the exact trace length and checked with the Qwen2.5 tokenizer.
+
+**Build the one-hour Azure traces** before running E4 (about 10 minutes):
+
+```bash
+bash datasets/join_raw.sh                                   # raw files from datasets/raw_parts/ → datasets/raw/, checks SHA-256
+python3 datasets/prepare_azure.py --trace conv --duration-s 3600
+python3 datasets/prepare_azure.py --trace code --duration-s 3600
+python3 loadtest/replay_azure.py --trace azure_conv_1h --max-len 8192 --check-only   # should end without errors
+```
+
+The same seed always gives the same file. Every prepared file has a `.json` next to it with every setting and the raw file's checksum.
+
+## 11. Settings
+
+Every setting is in `config/relay.env.example`, each with a comment. The most important:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `MODEL_ID` | `Qwen/Qwen2.5-7B-Instruct` | model served by every replica |
+| `VLLM_TAG` | `v0.6.3.post1` | vLLM container image; all results used this tag |
+| `MAX_MODEL_LEN` | 8192 | context limit (prompt + answer) |
+| `MIN_REPLICAS`, `MAX_REPLICAS` | 1, 3 | replica range (the one-hour runs use 10) |
+| `CHECK_INTERVAL_S` | 15 | autoscaler period |
+| `SCALE_DOWN_WINDOW_S` | 120 | minimum time between two removals |
+| `CPU_TARGET_PERCENT` | 60 | Strategy A target |
+| `QUEUE_THRESHOLD` | 5 | Strategy B: waiting requests per replica |
+| `COLD_START_S` | 60 | Strategy C horizon T_cold (the one-hour runs use 300) |
+| `ROUTER_CANCEL_ON_DISCONNECT` | 1 | 1: abort a request on vLLM when the client gives up |
+| `C2_SLOTS`, `C2_NEW_BONUS`, `C2_NEW_WINDOW_S`, `C2_QUEUE_TIMEOUT_S` | 256, 0.3, 120, 110 | C2 router: slots per replica, new-replica bonus, its fade time, router queue timeout |
+
+The Slurm account and partitions (`c12m85-a100-1` for replicas, `n2c48m24` for control jobs) are in the `#SBATCH` lines of `hpc/*.sbatch`.
+
+## 12. Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `squeue` shows a replica `PD` with reason `(launch failed requeued held)` or "user env retrieval failed" | Burst failed to start the node. The autoscaler releases or replaces such jobs on its own (`JOB_HELD_*` in `events.json`). For a job you started yourself: `scancel <id>` and submit it again |
+| A control job ends early, cancelled by user 0 | System cancellation of a long CPU job. Use `hpc/control_gpu.sbatch` with the same arguments |
+| `sqlite3.DatabaseError: database disk image is malformed` in a replica log | Old shared Outlines cache. Already fixed: each replica uses `/tmp/outlines-$SLURM_JOB_ID` |
+| `trace ... is missing` | A one-hour Azure trace was not built. See Section 10 |
+| Replica never becomes healthy | Check `logs/vllm-<id>.out`. Usually the model or image path in `config/relay.env` is wrong. Rerun `bash hpc/download_model.sh` |
+| GPUs still held after a run | `squeue -u $USER`, then cancel the `relay-*` jobs (Section 6, "Watch and stop") |
+
+## 13. GCP design (not used for results)
+
+We first designed Relay for Google Kubernetes Engine: vLLM as a Deployment, HPA for Strategy A, KEDA for Strategy B, and kube-prometheus-stack for metrics.
+GPU quota for L4s was denied, and one A100 split into three MIG slices could not test real multi-GPU scaling.
+On Dec 3, 2026 the team moved every experiment to NYU HPC Burst. There, `hpc/autoscaler.py` applies the same HPA and KEDA rules and calls `sbatch` and `scancel` where Kubernetes would create and delete pods.
+The report (Section 4) explains this choice and maps each Kubernetes component to its Slurm counterpart.
+The GKE files (`k8s/`, `scripts/gcp/`, `monitoring/`, `docs/RUN_ON_GCP.md`) are kept to document that design. They never ran on a real cluster.
+
+## Data sources and licences
+
+- Azure LLM Inference Trace 2024, Microsoft, CC-BY 4.0: <https://github.com/Azure/AzurePublicDataset>
+- ShareGPT V3 (`anon8231489123/ShareGPT_Vicuna_unfiltered`), Hugging Face
+- Qwen2.5-7B-Instruct, Qwen team, Apache 2.0
+- vLLM, Apache 2.0

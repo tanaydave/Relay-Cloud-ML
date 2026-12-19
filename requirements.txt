@@ -1,10 +1,20 @@
-locust
-requests
-pandas
-matplotlib
-numpy<2.0
-aiohttp
-fastapi
-uvicorn
-httpx
-jupyter      # analysis/relay_analysis.ipynb only
+# Python packages for Relay (Python 3.9 or newer). Install into a venv:
+#   python3 -m venv /scratch/$USER/relay_env && source /scratch/$USER/relay_env/bin/activate
+#   pip install -r requirements.txt
+# vLLM itself is NOT installed here: it runs inside the pinned container image (vllm/vllm-openai:v0.6.3.post1).
+
+# Experiments on NYU HPC (control job)
+aiohttp>=3.9          # hpc/router.py, hpc/router_jsq.py, loadtest/replay_azure.py
+requests>=2.31        # hpc/autoscaler.py (vLLM /metrics, /health, C2 router status)
+
+# Dataset preparation (only to rebuild datasets/; the 720 s traces are already committed)
+tokenizers>=0.15      # datasets/prepare_azure.py, datasets/prepare_sharegpt.py (Qwen2.5 tokenizer)
+
+# Analysis and charts (analysis/report_metrics.py needs none of these)
+numpy>=1.24,<2.0      # analysis/relay_data.py, analysis/make_charts.py
+pandas>=2.0           # analysis/relay_data.py, analysis/make_charts.py, notebook
+matplotlib>=3.7       # analysis/make_charts.py
+jupyter               # analysis/relay_analysis.ipynb only
+
+# Synthetic Locust load shapes (steady, ramp, spike) and scripts/check_local.sh
+locust>=2.20

@@ -5,7 +5,7 @@ Needs Prometheus reachable at --prom-url; run_experiment.sh port-forwards it fir
     kubectl port-forward -n monitoring svc/monitoring-kube-prometheus-prometheus 9090:9090 &
     python3 scripts/gcp/export_metrics.py --start 1700000000 --end 1700001000 --out results/.../timeseries.csv
 
-Columns (CLAUDE.md): time, replicas_ready, waiting, running, cpu, gpu_nodes, p95_ttft, gpu_slices
+Columns: time, replicas_ready, waiting, running, cpu, gpu_nodes, p95_ttft, gpu_slices
   time            unix seconds
   replicas_ready  available vllm replicas (kube-state-metrics)
   waiting         sum of vllm:num_requests_waiting over replicas

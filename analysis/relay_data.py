@@ -1,6 +1,6 @@
 """Load Relay run folders and compute per run metrics. Used by make_charts.py and the notebook.
 
-A run folder (CLAUDE.md): results/<platform>/<study>/<strategy>_<pattern>_r<repeat>[_<variant>]/
+A run folder (README.md, "Results"): results/<platform>/<study>/<strategy>_<pattern>_r<repeat>[_<variant>]/
 with meta.json, requests.csv, timeseries.csv, events.json. Folders without meta.json, or with a
 FAILED file, are skipped.
 

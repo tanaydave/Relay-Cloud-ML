@@ -108,7 +108,7 @@ def on_test_stop(environment, **kwargs):
 
 class RelayTrafficShape(LoadTestShape):
     """
-    Traffic shapes per CLAUDE.md:
+    Traffic shapes (steady, ramp, spike):
       - steady: 8 users for 600 s
       - ramp: 2 rising evenly to 60 users over 600 s
       - spike: 4 users (0-120s), 60 users (120-420s), 4 users (420-720s)
