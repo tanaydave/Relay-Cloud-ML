@@ -9,7 +9,7 @@ Team: Manav Hemal Parikh, Tanay Dave, Ojashvi Saxena.
 | | |
 |---|---|
 | Final report | [`report/main.tex`](report/main.tex) (one self-contained LaTeX file; compiles in Overleaf, no image files) |
-| Live demo | <https://relay-live-demo.vercel.app/analysis/live_demo.html> (browser replay of the recorded runs; source: [`analysis/live_demo.html`](analysis/live_demo.html)) |
+| Live demo | <https://relay-live-demo.vercel.app/analysis/live_demo.html> (browser replay of the recorded runs of E1 to E8; source: [`analysis/live_demo.html`](analysis/live_demo.html), deployed from [manavparikh2203/relay-live-demo](https://github.com/manavparikh2203/relay-live-demo)) |
 | Raw results | [`results/hpc/`](results/hpc/): 36 runs, one folder each |
 | Every file explained | [`docs/FILES.md`](docs/FILES.md) |
 

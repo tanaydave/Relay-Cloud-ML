@@ -116,7 +116,7 @@ Performance analysis & Trace replay of real workloads, completion rate, TTFT and
 \toprule
 Member & Main responsibilities \\
 \midrule
-Manav Hemal Parikh & TAP-Scale (Strategy C) controller and the A/B/C autoscaler on HPC; trace replay driver; first central-queue router; \tl{control\_gpu.sbatch} (control job on a GPU node) and the \tl{OUTLINES\_CACHE\_DIR} fix; 720\,s ShareGPT and Azure runs; one-hour ShareGPT and Azure conversation runs; 3D replay demo. \\
+Manav Hemal Parikh & TAP-Scale (Strategy C) controller and the A/B/C autoscaler on HPC; trace replay driver; first central-queue router; \tl{control\_gpu.sbatch} (control job on a GPU node) and the \tl{OUTLINES\_CACHE\_DIR} fix; 720\,s ShareGPT and Azure runs; one-hour ShareGPT and Azure conversation runs; replay demo. \\
 Tanay Dave & GKE design and tooling (manifests for HPA and KEDA, GCP scripts); dataset preparation (Azure and ShareGPT); C2 router (score, replica-age bonus, central queue) and its self-test; study runner and settings tooling; held-job recovery in the autoscaler; Azure code, C2 and scale-down-window runs; verification of all results and the analysis in this report. \\
 Ojashvi Saxena & Burst environment setup and validation; cold-start experiments and diagnostics; C2 prediction-horizon sweep and Strategy B queue-threshold sweep; results consolidation. \\
 \bottomrule
@@ -129,15 +129,19 @@ Ojashvi Saxena & Burst environment setup and validation; cold-start experiments 
 \section{Background and related work}
 %=====================================================================
 
-\paragraph{Why LLM serving saturates on the GPU:} A Transformer request first processes its whole prompt (prefill), which is compute-heavy, and then generates tokens one by one (decode), which is usually limited by memory bandwidth. Every generated token attends to the keys and values of all earlier tokens, so the server keeps them in a KV cache. For a model with $L$ layers, $H_{kv}$ KV heads of dimension $d$ and $b$ bytes per value, the cache needs about $2\,L\,H_{kv}\,d\,b$ bytes per token. The 7B model's weights alone take about 15\,GB in 16-bit precision, and vLLM fills most of the remaining A100 memory with KV-cache blocks. A server is therefore full when its KV cache or its batch slots (256 sequences in vLLM) are used up, not when its CPU is busy. This is why CPU use is a poor scaling signal for LLM serving.
+\paragraph{Why LLM serving saturates on the GPU:} A Transformer request first processes its prompt (prefill, compute-heavy) and then generates tokens one by one (decode, limited by memory bandwidth). Each token attends to the keys and values of all earlier tokens, which the server keeps in a KV cache of about $2\,L\,H_{kv}\,d\,b$ bytes per token for $L$ layers, $H_{kv}$ KV heads of dimension $d$ and $b$ bytes per value. The 7B model's weights take about 15\,GB, and vLLM fills most of the remaining A100 memory with KV-cache blocks. A server is therefore full when its KV cache or its 256 batch slots are used up, not when its CPU is busy; further requests wait in its queue. This is why Relay scales on KV-cache use and queue length rather than CPU use.
 
-\paragraph{Serving engines:} vLLM's PagedAttention stores the KV cache in fixed-size blocks, which removes most memory fragmentation and enables continuous batching, where new requests join the running batch at every step~\cite{kwon2023vllm,orca}. vLLM also publishes Prometheus metrics, including the number of running and waiting requests and the KV-cache use; Relay reads them for scaling and routing. We use vLLM unchanged.
+\paragraph{Serving engines and batching:} Orca~\cite{orca} introduced iteration-level scheduling, in which requests join and leave the batch after every decoding step. vLLM's PagedAttention~\cite{kwon2023vllm} stores the KV cache in fixed-size blocks, which makes this continuous batching memory-efficient, and Sarathi-Serve~\cite{sarathi} splits long prompts into chunks so they do not stall running requests. These techniques speed up \emph{one} server; they do not decide how many servers to run or which one gets a request, the question Relay studies. Relay uses vLLM unchanged and reads its Prometheus metrics (running and waiting requests, KV-cache use).
 
-\paragraph{Autoscaling:} The Kubernetes Horizontal Pod Autoscaler (HPA) sets the replica count to $\lceil n \cdot m / m^\ast \rceil$ for a metric $m$ with target $m^\ast$, typically CPU use~\cite{k8shpa}. KEDA scales on event sources such as queue length~\cite{keda}. Strategies A and B in Relay implement these two rules. Recent LLM serving systems treat the cold start as the central problem: ServerlessLLM loads checkpoints faster and places models to cut start-up latency~\cite{serverlessllm}, AIBrix builds LLM-specific autoscaling and routing for Kubernetes~\cite{aibrix}, and DynamoLLM reconfigures inference clusters for energy and performance using production traces~\cite{dynamollm}.
+\paragraph{Autoscaling in the cloud:} The Kubernetes Horizontal Pod Autoscaler (HPA) sets the replica count to $\lceil n \cdot m / m^\ast \rceil$ for a metric $m$ with target $m^\ast$, typically CPU use, and by default scales down only to the highest count it recommended in the last 300\,s, to avoid flapping~\cite{k8shpa}. KEDA~\cite{keda} scales on external signals such as queue length, Knative~\cite{knative} on requests in flight per pod, and Google's Autopilot~\cite{autopilot} sets job sizes from historical usage. All of them react once the service is already busy, and none models a start-up that takes minutes. Strategies A and B implement the HPA and KEDA rules; TAP-Scale adds a projection over the cold-start time.
 
-\paragraph{Scheduling and routing:} Orca introduced iteration-level scheduling~\cite{orca}. DistServe and Splitwise run prefill and decode on separate GPUs~\cite{distserve,splitwise}. Llumnix migrates running requests between instances to balance load~\cite{llumnix}. Relay takes a simpler route: it keeps one worker type and does not move running requests, but it decides \emph{where} a request goes only when a replica has room for it, so new replicas can take queued work at once.
+\paragraph{Cold starts and bursty inference:} For serverless functions, Shahrad et al.~\cite{serverlesswild} showed that adaptive keep-alive and pre-warming avoid most cold starts, and MArk~\cite{mark} uses serverless functions to absorb inference bursts while new instances start. LLM replicas are harder to start because they load tens of gigabytes of weights. ServerlessLLM~\cite{serverlessllm} shortens this loading, AlpaServe~\cite{alpaserve} lets several models share a GPU pool so bursts can use idle capacity, AIBrix~\cite{aibrix} builds LLM-specific autoscaling and routing for Kubernetes, and DynamoLLM~\cite{dynamollm} reconfigures inference clusters for energy and performance. Relay does not shorten the cold start: it measures it on a shared cluster (median 240\,s, Section~\ref{sec:coldstart}) and designs the controller around it.
 
-\paragraph{Workloads:} The Azure LLM inference trace 2024, released with DynamoLLM, gives arrival times and token counts of production conversation and coding requests~\cite{azuretrace,dynamollm}. ShareGPT gives real user prompts and answer lengths~\cite{sharegpt}. Relay uses both.
+\paragraph{Scheduling and routing:} DistServe and Splitwise run prefill and decode on separate GPUs~\cite{distserve,splitwise}, and Llumnix~\cite{llumnix} migrates running requests between instances to balance load. Queueing theory explains why \emph{where} a request waits matters: one queue feeding $k$ servers waits less than $k$ separate queues with the same load, because no server idles while work waits elsewhere~\cite{harchol}, and even joining the shorter of two random queues improves waiting time exponentially over random assignment~\cite{mitzenmacher}. Relay's C2 router applies this pooling more simply than Llumnix: it never moves running requests, but holds requests in one central queue and assigns each one only when a replica has room, so new replicas take queued work at once.
+
+\paragraph{Workloads:} The Azure LLM inference trace 2024 gives arrival times and token counts of production conversation and coding requests~\cite{azuretrace,dynamollm}; ShareGPT gives real user prompts and answer lengths~\cite{sharegpt} and is the prompt source of vLLM's own benchmark. Relay uses both.
+
+\paragraph{Where Relay fits:} Most of these systems change the serving engine or the scheduler and are evaluated against their own baselines. Relay instead compares the standard cloud scaling rules with an LLM-aware controller and two routers on the same GPUs and traces, measures its cold start, and reports both ready and allocated GPU-hours. Neither of its new parts changes vLLM.
 
 %=====================================================================
 \section{Platform choice: why Slurm, and how HPA and KEDA map onto it}
@@ -366,7 +370,7 @@ File & What it does \\
 \tl{datasets/prepare\_azure.py} & Builds the Azure replay files (Section~\ref{sec:data}). \\
 \tl{datasets/prepare\_sharegpt.py} & Builds the ShareGPT prompt file. \\
 \tl{loadtest/replay\_azure.py} & Async replay client: sends every request at its scheduled time and records start, TTFT, latency and success. \\
-\tl{analysis/} & \tl{report\_metrics.py} (every number in this report), metric definitions (\tl{relay\_data.py}), cold-start analysis, charts and the 3D replay demo (\tl{live\_demo.html}). \\
+\tl{analysis/} & \tl{report\_metrics.py} (every number in this report), metric definitions (\tl{relay\_data.py}), cold-start analysis, charts and the replay demo (\tl{live\_demo.html}). \\
 \tl{k8s/}, \tl{scripts/gcp/}, \tl{monitoring/} & GKE design: manifests, HPA and KEDA objects, GCP scripts, Grafana dashboard (not run). \\
 \bottomrule
 \end{tabularx}
@@ -407,7 +411,7 @@ The C2 router's dispatch step is equally small: when a request arrives or a slot
 
 \subsection{Demonstration}
 \label{sec:demo}
-\tl{analysis/live\_demo.html} is a browser replay (Three.js) of recorded runs. It shows, side by side for A, B and C, when GPUs become ready, how the queues grow, and how requests complete, using the saved \tl{requests.csv} and \tl{timeseries.csv}. A hosted version runs in any browser, with nothing to install: \url{https://relay-live-demo.vercel.app/analysis/live_demo.html}.
+\tl{analysis/live\_demo.html} is a browser replay of the recorded runs of every experiment in Section~\ref{sec:eval} (E1--E8). For each experiment it plays the strategies or settings side by side, at 1 to 60 times real speed, and shows when GPUs become ready, how the queues grow and how requests complete, using the saved \tl{requests.csv} and \tl{timeseries.csv}. A hosted version runs in any browser, with nothing to install: \url{https://relay-live-demo.vercel.app/analysis/live_demo.html} (source: \url{https://github.com/manavparikh2203/relay-live-demo}).
 
 %=====================================================================
 \section{Datasets and workload preparation}
@@ -416,7 +420,7 @@ The C2 router's dispatch step is equally small: when a request arrives or a slot
 
 Relay uses two public sources and builds four replay workloads from them. Every request is sent to vLLM's \tl{/v1/completions} endpoint as raw text, with \tl{max\_tokens} set to the real answer length and \tl{ignore\_eos=true}, so the server generates exactly that many tokens, and temperature 0.
 
-\paragraph{Azure LLM inference trace 2024 (conversation and code):} The public trace~\cite{azuretrace} gives, for each request, only an arrival time and the number of prompt and answer tokens; it contains no text. \tl{datasets/prepare\_azure.py}:
+\paragraph{Azure LLM inference trace 2024 (conversation and code):} The public trace~\cite{azuretrace} is one CSV file per workload with three columns per request: \tl{TIMESTAMP} (arrival time), \tl{ContextTokens} (prompt length) and \tl{GeneratedTokens} (answer length). It contains no text. \tl{datasets/prepare\_azure.py}:
 \begin{enumerate}\itemsep1pt
 \item reads one day, Wednesday 15 May 2024 (4,416,437 conversation requests; 3,191,468 code requests);
 \item compresses the day into the replay length: 720\,s (120 times faster) or 3600\,s (24 times faster);
@@ -426,7 +430,27 @@ Relay uses two public sources and builds four replay workloads from them. Every 
 \end{enumerate}
 The output is a compressed JSON-lines file with one request per line (send time, prompt, prompt and answer lengths) and a summary file with every setting and the raw file's checksum. The same seed gives the same bytes.
 
-\paragraph{ShareGPT:} \tl{datasets/prepare\_sharegpt.py} extracts the first user turn and the first assistant answer of each ShareGPT~v3 conversation and applies the filters of vLLM's own benchmark (prompt 4 to 1,024 tokens, prompt plus answer at most 2,048), giving 52,129 prompts. The replay client draws prompts at random (seed 42) and sends them with Poisson arrivals: 15 requests/s, then a surge of 60 requests/s from 120 to 420\,s (600 to 2,100\,s in the one-hour version), then 15 requests/s again.
+\paragraph{ShareGPT:} The raw file (ShareGPT~V3, cleaned split, 673\,MB of JSON) holds 94,145 conversations that users shared from ChatGPT. It has no timestamps, so arrival times come from the replay client. Table~\ref{tab:sharegpt} lists its fields. \tl{datasets/prepare\_sharegpt.py} keeps the 58,787 conversations that start with a user turn followed by an assistant turn, tokenises both turns with the Qwen2.5 tokenizer and applies the filters of vLLM's own benchmark (prompt and answer at least 4 tokens, prompt at most 1,024, prompt plus answer at most 2,048), giving 52,129 prompts. The replay client draws prompts at random (seed 42) and sends them with Poisson arrivals: 15 requests/s, then a surge of 60 requests/s from 120 to 420\,s (600 to 2,100\,s in the one-hour version), then 15 requests/s again.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+File & Field & Meaning \\
+\midrule
+Raw ShareGPT JSON & \tl{id} & conversation identifier \\
+ & \tl{conversations} & list of turns; each turn has \tl{from} (\tl{human}, \tl{gpt} or \tl{system}) and \tl{value} (the message text) \\
+\midrule
+Prompt file & \tl{id} & conversation identifier, kept from the raw file \\
+(\tl{sharegpt\_v3\_first\_turns.jsonl.gz}) & \tl{prompt} & the first user message, sent to vLLM as raw text \\
+ & \tl{prompt\_tokens} & its length in Qwen2.5 tokens \\
+ & \tl{output\_tokens} & length of the first assistant answer in Qwen2.5 tokens; sent as \tl{max\_tokens} with \tl{ignore\_eos} \\
+\bottomrule
+\end{tabularx}
+\caption{ShareGPT fields before and after preparation. The prompt file has one JSON object per line.}
+\label{tab:sharegpt}
+\end{table}
 
 \begin{table}[H]
 \centering
@@ -518,7 +542,7 @@ E2 short ShareGPT & \tl{sharegpt} & A, B, C1 / C2 (r1, r2) & 3 & 60\,s & 120\,s 
 E3 one-hour ShareGPT & \tl{sharegpt\_1h} & A, B, C1, C2 & 10 & 300\,s & 400\,s (A: 120\,s) & 1 & GPU & \tl{hour/} (A), \tl{hour\_sdw400/} \\
 E4 one-hour Azure conv & \tl{azure\_conv\_1h} & A, B, C1, C2 & 10 & 300\,s & 400\,s & 1 & GPU & \tl{hour/} \\
 E5 scale-down window & \tl{sharegpt\_1h} & B, C1, C2 & 10 & 300\,s & 120 / 400 / 450\,s & 1 & CPU / GPU / CPU & \tl{hour/}, \tl{hour\_sdw400/}, \tl{hour\_sdw450/} \\
-E6 C2 horizon sweep & \tl{azure\_conv} & C2 & 3 & 60/180/220/300\,s & 120\,s & 0 & CPU & \tl{c2/}, \tl{tcold/} \\
+E6 C2 horizon sweep & \tl{azure\_conv} & C2 & 3 & 180/220/300\,s & 120\,s & 0 & CPU & \tl{tcold/} \\
 E7 B threshold sweep & \tl{azure\_conv} & B ($q$ = 2, 5, 10) & 5 & -- & 120\,s & 0 & CPU & \tl{sweep/} \\
 E8 Azure code & \tl{azure\_code} & A, B, C ($T_{\text{cold}}$ 60, 300) & 3 / 7 & 60, 300\,s & 120\,s & 0 / 1 & CPU & \tl{azure\_code*/} \\
 \bottomrule
@@ -555,7 +579,7 @@ Scale actions & GPUs added and removed & From \tl{events.json}; replacements of 
 \label{tab:metrics}
 \end{table}
 
-\paragraph{Which metrics answer which question.} Completion and SLO attainment measure service quality (RQ1, RQ2). Ready and allocated GPU-hours and efficiency measure cost (RQ1). The replica count over time, scale actions and PeakQ explain \emph{why} a policy wins (RQ2, RQ3). The cold-start phases answer RQ4.
+\paragraph{Which metrics answer which question:} Completion and SLO attainment measure service quality (RQ1, RQ2). Ready and allocated GPU-hours and efficiency measure cost (RQ1). The replica count over time, scale actions and PeakQ explain \emph{why} a policy wins (RQ2, RQ3). The cold-start phases answer RQ4.
 
 %=====================================================================
 \section{Evaluation}
@@ -608,7 +632,7 @@ C2 & \textbf{9,449} & \textbf{65.4\%} & 0.01\% & \textbf{10.2\%} & 70.9 & \textb
 \label{fig:e1}
 \end{figure}
 
-\paragraph{Findings.} A never leaves one GPU: the vLLM process's CPU use stays far below 60\% while 8,945 requests wait. B scales, but one replica at a time and only after the queue has built up. C1 scales earlier and completes 1.67 times as many requests as B. The largest step is routing: C2 uses the same controller as C1, made the same scale-up decisions (both asked for their extra GPUs in the first two checks) and also ran on at most three GPUs, yet it completes 2.14 times as many requests. In the last 300\,s, when both had three ready GPUs, C2 completed 86.4\% of new requests and C1 only 30.3\%: with round robin, the backlog stayed in the first replica's queue, while C2 moved it to the new GPUs. C2 also used fewer GPU-hours than C1 and reached 2.38 times C1's efficiency. The strict 2\,s SLO is out of reach for every policy here: at 20 requests/s of long prompts, three GPUs cannot keep up, so the comparison that matters is completion.
+\paragraph{Findings:} A never leaves one GPU: the vLLM process's CPU use stays far below 60\% while 8,945 requests wait. B scales, but one replica at a time and only after the queue has built up. C1 scales earlier and completes 1.67 times as many requests as B. The largest step is routing: C2 uses the same controller as C1, made the same scale-up decisions (both asked for their extra GPUs in the first two checks) and also ran on at most three GPUs, yet it completes 2.14 times as many requests. In the last 300\,s, when both had three ready GPUs, C2 completed 86.4\% of new requests and C1 only 30.3\%: with round robin, the backlog stayed in the first replica's queue, while C2 moved it to the new GPUs. C2 also used fewer GPU-hours than C1 and reached 2.38 times C1's efficiency. The strict 2\,s SLO is out of reach for every policy here: at 20 requests/s of long prompts, three GPUs cannot keep up, so the comparison that matters is completion.
 
 \subsection{E2: short ShareGPT trace, at most 3 GPUs}
 
@@ -631,7 +655,7 @@ C2 (r1) & 1 & 9,207 & 37.7\% & 7.2\% & 15.0\% & 47.7 & 116.7 & 2 & 0.26 & 27 \\
 \label{tab:e2}
 \end{table}
 
-\paragraph{Findings.} With matching cancel settings, C2 completes 53\% more requests than C1 (9,569 against 6,237) while using half the GPU-hours, because it never kept more than two GPUs. Its share of requests served within 2\,s, however, is not higher (5.7\% against 5.0--7.2\% for the others). A has the best 2\,s share because with one GPU and no scaling the first minutes before the surge are served quickly, after which almost nothing completes. The reason C2 never kept a third GPU is the oscillation analysed in Section~\ref{sec:flap}: whenever a new replica joined, C2 spread the backlog onto it, the vLLM queues emptied, $\Omega$ fell below 0.25, and the controller removed the newest replica in the same check (at 360, 512 and 601\,s in r2).
+\paragraph{Findings:} With matching cancel settings, C2 completes 53\% more requests than C1 (9,569 against 6,237) while using half the GPU-hours, because it never kept more than two GPUs. Its share of requests served within 2\,s, however, is not higher (5.7\% against 5.0--7.2\% for the others). A has the best 2\,s share because with one GPU and no scaling the first minutes before the surge are served quickly, after which almost nothing completes. The reason C2 never kept a third GPU is the oscillation analysed in Section~\ref{sec:flap}: whenever a new replica joined, C2 spread the backlog onto it, the vLLM queues emptied, $\Omega$ fell below 0.25, and the controller removed the newest replica in the same check (at 360, 512 and 601\,s in r2).
 
 \subsection{E3: one-hour ShareGPT trace, up to 10 GPUs}
 
@@ -653,7 +677,9 @@ C2 & \textbf{73,484} & \textbf{60.3\%} & 16.3\% & 24.6\% & 108.1 & 110.7 & 4 & 1
 \label{tab:e3}
 \end{table}
 
-\paragraph{Findings.} The completion ranking matches the short runs: C2 completes the most requests (6,054 more than C1, 10,404 more than B and 31,364 more than A). But no policy ever used more than 4 of the 10 allowed GPUs during the 25-minute surge, so all of them were overloaded at the peak and p95 TTFT stays near the 120\,s timeout. Here the central queue trades latency for completion: C1 has the highest 2\,s SLO attainment (21.4\% against 16.3\% for C2) and a median TTFT of 39\,s, while C2's median TTFT is 108\,s. Under sustained overload C2 holds excess requests in its router queue for up to 110\,s and always serves the oldest first, so most of the requests it completes have waited close to that limit; with round robin fewer requests complete, but those that do are served sooner. With the 400\,s scale-down window the policies added 8--12 GPUs and removed 7--9, and 14--17\% of allocated GPU time went into loading models; Section~\ref{sec:flap} compares this with a 120\,s window.
+\paragraph{Findings:} The completion ranking matches the short runs: C2 completes the most requests (6,054 more than C1, 10,404 more than B and 31,364 more than A). But no policy ever used more than 4 of the 10 allowed GPUs during the 25-minute surge, so all of them were overloaded at the peak and p95 TTFT stays near the 120\,s timeout. Here the central queue trades latency for completion: C1 has the highest 2\,s SLO attainment (21.4\% against 16.3\% for C2) and a median TTFT of 39\,s, while C2's median TTFT is 108\,s. Under sustained overload C2 holds excess requests in its router queue for up to 110\,s and always serves the oldest first, so most of the requests it completes have waited close to that limit; with round robin fewer requests complete, but those that do are served sooner. With the 400\,s scale-down window the policies added 8--12 GPUs and removed 7--9, and 14--17\% of allocated GPU time went into loading models; Section~\ref{sec:flap} compares this with a 120\,s window. C2's gain over C1 is much smaller here than in E1 and E2; the Discussion explains why.
+
+\paragraph{Why PeakQ is so small for C2:} PeakQ counts requests waiting \emph{inside} vLLM. With round robin every request goes to a replica at once, so whatever a replica cannot run waits inside it. With cancellation on, the client's 512 connections cap this at 256 running plus 256 waiting while only one replica is ready, which is the PeakQ of about 256 (256--258) for A, B and C1 in the one-hour ShareGPT runs; with cancellation off, abandoned requests pile up instead, giving 9,506--10,968 in E2. C2 keeps excess requests in its own router queue (which peaks at 256 in every ShareGPT run, for the same reason) and gives a replica a new request only while it has fewer than 256 in flight, vLLM's batch limit. vLLM can therefore run almost every request it receives, and only a few new arrivals wait briefly before they join the batch: PeakQ is 16--27 in E2 and 23--66 in the one-hour ShareGPT runs. On the Azure traces the long prompts fill the KV cache before 256 requests run, so part of each replica's requests waits inside vLLM even with C2 (391--613). A small PeakQ for C2 therefore does not mean less waiting overall: the waiting moved from vLLM to the router.
 
 \subsection{E4: one-hour Azure conversation trace, up to 10 GPUs}
 
@@ -701,14 +727,14 @@ C2 & \textbf{69,178} & \textbf{96.3\%} & 88.2\% & \textbf{91.1\%} & 0.23 & 35.1 
 \label{fig:e4}
 \end{figure}
 
-\paragraph{Findings.} This is the one workload where scaling catches up with the load, and it shows the clearest result of the project. TAP-Scale reaches 7 GPUs within about 7 minutes and then serves almost every request within 2\,s: 89.0\% (C1) and 88.2\% (C2) of \emph{all} 71,813 requests meet the SLO, against 64.3\% for B, which adds one replica at a time and took 12 minutes to reach 4. A stays on one GPU and collapses: about 512 requests are always in the system, nearly all of them exceed the 120\,s timeout, and only 1.6\% complete. Because capacity exceeds the load after scale-up, C1 and C2 differ by less than one point here; the central queue matters when GPUs are scarce, as in E1 and E2. The price of the better service is GPU time: C used 5.0--5.1 ready GPU-hours against 3.1 for B, so B is more efficient per GPU-hour while serving 25 points fewer requests within the SLO.
+\paragraph{Findings:} This is the one workload where scaling catches up with the load, and it shows the clearest result of the project. TAP-Scale reaches 7 GPUs within about 7 minutes and then serves almost every request within 2\,s: 89.0\% (C1) and 88.2\% (C2) of \emph{all} 71,813 requests meet the SLO, against 64.3\% for B, which adds one replica at a time and took 12 minutes to reach 4. A stays on one GPU and collapses: about 512 requests are always in the system, nearly all of them exceed the 120\,s timeout, and only 1.6\% complete. Because capacity exceeds the load after scale-up, C1 and C2 differ by less than one point here; the central queue matters when GPUs are scarce, as in E1 and E2. The price of the better service is GPU time: C used 5.0--5.1 ready GPU-hours against 3.1 for B, so B is more efficient per GPU-hour while serving 25 points fewer requests within the SLO.
 
 \subsection{E5: the scale-down window and oscillation}
 \label{sec:flap}
 
-\paragraph{What goes wrong with a short window.} In E2 and in the one-hour ShareGPT runs with a 120\,s window, the queue-driven strategies kept removing GPUs that had just become ready. The mechanism: a new replica joins; the backlog spreads onto it (immediately with C2, gradually with round robin); vLLM's waiting count drops to near zero; with ShareGPT's short prompts the KV-cache use is only about 0.15, so $\Omega < 0.25$ (or, for B, $w = 0$); and if the last removal was more than 120\,s ago, the controller removes the newest replica, often in the very check in which it became ready. With a 120\,s window on the one-hour ShareGPT trace, 8 of C1's 22 removed GPUs and 10 of C2's 24 were removed within one 15\,s check of becoming ready, and the median removed GPU served for only about one minute after a 240\,s cold start.
+\paragraph{What goes wrong with a short window:} In E2 and in the one-hour ShareGPT runs with a 120\,s window, the queue-driven strategies kept removing GPUs that had just become ready. The mechanism: a new replica joins; the backlog spreads onto it (immediately with C2, gradually with round robin); vLLM's waiting count drops to near zero; with ShareGPT's short prompts the KV-cache use is only about 0.15, so $\Omega < 0.25$ (or, for B, $w = 0$); and if the last removal was more than 120\,s ago, the controller removes the newest replica, often in the very check in which it became ready. With a 120\,s window on the one-hour ShareGPT trace, 8 of C1's 22 removed GPUs and 10 of C2's 24 were removed within one 15\,s check of becoming ready, and the median removed GPU served for only about one minute after a 240\,s cold start.
 
-\paragraph{Experiment.} We ran the one-hour ShareGPT trace with three windows, all other settings unchanged: 120\,s (B, C1, C2), 400\,s (B, C1, C2; these are the E3 runs) and 450\,s (C1, C2). 400 and 450\,s are about twice the median cold start.
+\paragraph{Experiment:} We ran the one-hour ShareGPT trace with three windows, all other settings unchanged: 120\,s (B, C1, C2), 400\,s (B, C1, C2; these are the E3 runs) and 450\,s (C1, C2). 400 and 450\,s are about twice the median cold start.
 
 \begin{table}[H]
 \centering
@@ -761,7 +787,7 @@ C2 & 450\,s & 59.1\% & \textbf{22.2\%} & \textbf{28.1\%} & 44.0 & 10 / 8 & 428\,
 \label{fig:e5}
 \end{figure}
 
-\paragraph{Findings.} The longer windows removed most of TAP-Scale's oscillation: its removals fell from 22--24 to 8--9, and the median removed GPU served for 2--7 minutes instead of about one. Completion rose for every strategy: by 6.2 points for B (400\,s), by 7.7 and 5.9 points for C1 (400 and 450\,s) and by 6.3 and 5.2 points for C2. Counted as allocated time, which includes loading and is what a cloud provider bills, the longer windows used 3--18\% \emph{less} GPU time for C1 and C2, because with the 120\,s window a third of all allocated GPU time (32--34\%) went into loading replicas that were then removed; with 400--450\,s this fell to 12--17\%. Completed requests per allocated GPU-hour rose by 19--23\% (C1) and 13--37\% (C2). B gains less: its removals fell only from 11 to 7, four of the seven GPUs it removed had served for at most one 15\,s check, and its allocated GPU time rose by 6\%. B removes a replica whenever no request is waiting, and the window only spaces removals apart; the first removal of a run is never delayed. 2\,s SLO attainment rose by 4--5 points for C1 at both windows and for C2 at 450\,s, but not for C2 at 400\,s (16.3\% against 18.2\%), for the reason given in E3. Two caveats: each setting ran once, and the 400\,s runs used a GPU control job while the others used a CPU one. C2 completes more than C1 at every window size.
+\paragraph{Findings:} The longer windows removed most of TAP-Scale's oscillation: its removals fell from 22--24 to 8--9, and the median removed GPU served for 2--7 minutes instead of about one. Completion rose for every strategy: by 6.2 points for B (400\,s), by 7.7 and 5.9 points for C1 (400 and 450\,s) and by 6.3 and 5.2 points for C2. Counted as allocated time, which includes loading and is what a cloud provider bills, the longer windows used 3--18\% \emph{less} GPU time for C1 and C2, because with the 120\,s window a third of all allocated GPU time (32--34\%) went into loading replicas that were then removed; with 400--450\,s this fell to 12--17\%. Completed requests per allocated GPU-hour rose by 19--23\% (C1) and 13--37\% (C2). B gains less: its removals fell only from 11 to 7, four of the seven GPUs it removed had served for at most one 15\,s check, and its allocated GPU time rose by 6\%. B removes a replica whenever no request is waiting, and the window only spaces removals apart; the first removal of a run is never delayed. 2\,s SLO attainment rose by 4--5 points for C1 at both windows and for C2 at 450\,s, but not for C2 at 400\,s (16.3\% against 18.2\%), for the reason given in E3. Two caveats: each setting ran once, and the 400\,s runs used a GPU control job while the others used a CPU one. C2 completes more than C1 at every window size.
 
 \subsection{GPU-hour accounting: ready versus allocated}
 \label{sec:gpuh}
@@ -792,25 +818,25 @@ E5 ShareGPT 1\,h, 450\,s & C1 / C2 & 2.32 / 2.46 & 2.64 / 2.80 & 12\% / 12\% \\
 \begin{table}[H]
 \centering
 \footnotesize
-\begin{tabular}{l r r r r}
+\begin{tabular}{l r r r}
 \toprule
-$T_{\text{cold}}$ & 60\,s & 180\,s & 220\,s & 300\,s \\
+$T_{\text{cold}}$ & 180\,s & 220\,s & 300\,s \\
 \midrule
-Completed & \textbf{9,449} & 8,014 & 7,771 & 8,510 \\
-Completion & \textbf{65.4\%} & 55.5\% & 53.8\% & 58.9\% \\
-$\le$30\,s & \textbf{10.2\%} & 8.1\% & 8.0\% & 9.2\% \\
-p50 / p95 TTFT (s) & 70.9 / 93.0 & 75.9 / 96.9 & 76.6 / 96.9 & 74.1 / 96.9 \\
-p95 latency (s) & 111.3 & 114.4 & 115.2 & 112.9 \\
-Mean ready GPUs & 2.29 & 2.17 & 2.19 & 2.19 \\
-Ready GPU-h & 0.49 & 0.47 & 0.48 & 0.48 \\
-PeakQ (router queue) & 504 (517) & 561 (508) & 613 (509) & 522 (522) \\
+Completed & 8,014 & 7,771 & \textbf{8,510} \\
+Completion & 55.5\% & 53.8\% & \textbf{58.9\%} \\
+$\le$30\,s & 8.1\% & 8.0\% & \textbf{9.2\%} \\
+p50 / p95 TTFT (s) & 75.9 / 96.9 & 76.6 / 96.9 & 74.1 / 96.9 \\
+p95 latency (s) & 114.4 & 115.2 & 112.9 \\
+Mean ready GPUs & 2.17 & 2.19 & 2.19 \\
+Ready GPU-h & 0.47 & 0.48 & 0.48 \\
+PeakQ (router queue) & 561 (508) & 613 (509) & 522 (522) \\
 \bottomrule
 \end{tabular}
-\caption{E6: C2 on the 720\,s Azure conversation trace with different horizons (at most 3 GPUs, window 120\,s, cancel 0). The 60\,s point is the E1 C2 run, which ran a day earlier.}
+\caption{E6: C2 on the 720\,s Azure conversation trace with different horizons (at most 3 GPUs, window 120\,s, cancel 0).}
 \label{tab:e6}
 \end{table}
 
-\paragraph{Findings.} The horizon barely matters at this scale. With at most three GPUs, C2 asks for its extra GPUs in the first checks with every horizon, because the queue is large from the start; all runs reach three GPUs and differ by at most 0.12 in mean ready GPUs. The completion differences (53.8--65.4\%) are not monotonic in the horizon and are best read as run-to-run variation caused by when Slurm started the replicas. A horizon test needs a workload where the load builds up slowly and more GPUs are allowed.
+\paragraph{Findings:} The horizon barely matters at this scale. With at most three GPUs, C2 asks for its extra GPUs in the first checks with every horizon, because the queue is large from the start; all runs reach three GPUs and differ by at most 0.02 in mean ready GPUs. The completion differences (53.8--58.9\%) are not monotonic in the horizon and are best read as run-to-run variation caused by when Slurm started the replicas. A horizon test needs a workload where the load builds up slowly and more GPUs are allowed.
 
 \subsection{E7: Strategy B queue-threshold sweep}
 
@@ -833,7 +859,7 @@ PeakQ & 2,722 & 4,746 & 2,616 \\
 \label{tab:e7}
 \end{table}
 
-\paragraph{Findings.} The threshold is not what matters. Within the first 30\,s the queue holds well over 100 waiting requests per replica, so B's rule fires on every check for every threshold. The differences come from how many GPUs Slurm delivered in time: the $q=5$ run got only 2 GPUs, the others 4. The $q=5$ run also completed 9.6\% where the E1 B run, with the same threshold and at most 3 GPUs, completed 18.3\%. This two-fold difference between two runs of the same policy is the clearest measure we have of run-to-run variation on a shared cluster.
+\paragraph{Findings:} The threshold is not what matters. Within the first 30\,s the queue holds well over 100 waiting requests per replica, so B's rule fires on every check for every threshold. The differences come from how many GPUs Slurm delivered in time: the $q=5$ run got only 2 GPUs, the others 4. The $q=5$ run also completed 9.6\% where the E1 B run, with the same threshold and at most 3 GPUs, completed 18.3\%. This two-fold difference between two runs of the same policy is the clearest measure we have of run-to-run variation on a shared cluster.
 
 \subsection{E8: Azure code trace}
 
@@ -859,7 +885,7 @@ C ($T_{\text{cold}}$ 300\,s) & 7 & 1 & \textbf{34.2\%} & \textbf{7.7\%} & 6 & 0.
 \label{tab:e8}
 \end{table}
 
-\paragraph{Findings.} The code trace has the longest prompts (median 1,981 tokens) and the strongest bursts (up to 46 requests/s). With at most three GPUs no policy got past two GPUs within 12 minutes and all completed 8--9\%. With up to seven GPUs, C scaled to 5--6 GPUs and completed 2.5 to 3 times as many requests as A and B; the longer horizon gave slightly better SLO attainment at more GPU-hours.
+\paragraph{Findings:} The code trace has the longest prompts (median 1,981 tokens) and the strongest bursts (up to 46 requests/s). With at most three GPUs no policy got past two GPUs within 12 minutes and all completed 8--9\%. With up to seven GPUs, C scaled to 5--6 GPUs and completed 2.5 to 3 times as many requests as A and B; the longer horizon gave slightly better SLO attainment at more GPU-hours.
 
 \subsection{Cold-start breakdown}
 \label{sec:coldstart}
@@ -882,7 +908,7 @@ Container start and model load (running $\rightarrow$ healthy) & 135\,s & 151\,s
 \label{tab:cold}
 \end{table}
 
-\paragraph{Findings.} A new replica needs about four minutes before it serves its first request, and model loading (about 150\,s, very stable) is the larger part. Slurm's share is usually 1--2 minutes but has a long tail when no node is free. A controller that waits for a long queue therefore always acts four minutes too late for a burst; this is the reason for TAP-Scale's look-ahead and for horizons of 180--300\,s. The 60\,s horizon used in the first runs was four times shorter than the real cold start.
+\paragraph{Findings:} A new replica needs about four minutes before it serves its first request, and model loading (about 150\,s, very stable) is the larger part. Slurm's share is usually 1--2 minutes but has a long tail when no node is free. A controller that waits for a long queue therefore always acts four minutes too late for a burst; this is the reason for TAP-Scale's look-ahead and for horizons of 180--300\,s. The 60\,s horizon used in the first runs was four times shorter than the real cold start.
 
 \subsection{Summary of results}
 
@@ -910,24 +936,40 @@ Container start and model load (running $\rightarrow$ healthy) & 135\,s & 151\,s
 \section{Discussion}
 %=====================================================================
 
-\paragraph{Lessons.}
+\paragraph{Lessons:}
 \begin{itemize}\itemsep2pt
-\item \textbf{The scaling signal must see the GPU.} CPU-based scaling (A) never added a GPU in any experiment: the vLLM process's CPU use stays low while the GPU is saturated. Queue-based scaling (B) works but reacts late and, in our controller, one replica at a time. KV- and trend-based scaling (C) reacts earlier and can add several GPUs while earlier ones are still starting.
-\item \textbf{Adding capacity and assigning work are one problem.} With the same controller and the same GPUs, the central queue completed 2.14 times (E1) and 1.53 times (E2) as many requests as round robin, because it moves the backlog onto new replicas instead of leaving it in the old ones' queues. When capacity exceeds load (E4), routing matters little.
-\item \textbf{Scale-down needs as much care as scale-up.} A cooldown counted from the last removal, shorter than the cold start, made B, C1 and C2 remove GPUs they had just paid four minutes to start. A window of 400--450\,s, about twice the cold start, fixed this for TAP-Scale and cost less allocated GPU time, not more.
-\item \textbf{Measure the GPU time you pay for.} Ready GPU-hours hid up to a third of the GPU time, which was spent loading models. Allocated GPU-hours changed the conclusion of E5.
+\item \textbf{The scaling signal must see the GPU:} CPU-based scaling (A) never added a GPU in any experiment: the vLLM process's CPU use stays low while the GPU is saturated. Queue-based scaling (B) works but reacts late and, in our controller, one replica at a time. KV- and trend-based scaling (C) reacts earlier and can add several GPUs while earlier ones are still starting.
+\item \textbf{Adding capacity and assigning work are one problem:} With the same controller and the same GPUs, the central queue completed 2.14 times (E1) and 1.53 times (E2) as many requests as round robin, because it moves the backlog onto new replicas instead of leaving it in the old ones' queues.
+\item \textbf{The central queue helps most when GPUs are few and runs are short:} Its gain over round robin shrinks from 2.14 and 1.53 times in the 12-minute runs with at most three GPUs (E1, E2) to 1.09 times on the one-hour ShareGPT trace (E3) and 1.01 times on the one-hour Azure trace (E4). There are three reasons. (1) With at most three GPUs, each replica holds a large share of the backlog, and with round robin that backlog stays trapped in the old replicas while the new GPU serves only new arrivals; with up to ten GPUs the trapped share is smaller. (2) In a 12-minute run, the minutes right after a scale-up are a large part of the run, so making a new GPU useful at once matters more than over an hour. (3) The round-robin runs of E1 and E2 used the router without cancellation, so vLLM kept working on thousands of requests whose clients had already given up (PeakQ 2,283--10,044), while C2 never gave a replica more than 256 requests; in the one-hour runs cancellation was on for every strategy. When capacity exceeds load (E4), routing matters little.
+\item \textbf{Scale-down needs as much care as scale-up:} A cooldown counted from the last removal, shorter than the cold start, made B, C1 and C2 remove GPUs they had just paid four minutes to start. A window of 400--450\,s, about twice the cold start, fixed this for TAP-Scale and cost less allocated GPU time, not more.
+\item \textbf{Measure the GPU time you pay for:} Ready GPU-hours hid up to a third of the GPU time, which was spent loading models. Allocated GPU-hours changed the conclusion of E5.
 \end{itemize}
 
-\paragraph{Challenges.} Most of the effort went into operations rather than algorithms: moving from GKE to Slurm after the quota denial; parallel vLLM start-ups corrupting a shared cache; replicas of overlapping runs registering in the same folder; Burst holding replica jobs after failed node starts; and control jobs and interactive sessions being cancelled by the system after about 30--40 minutes. Each of these lost runs before it was fixed (Section~\ref{sec:design}).
+\newpage
+\textbf{Challenges:}
+\begin{itemize}
+    \item Most of the effort went into operations rather than algorithms: moving from GKE to Slurm after the quota denial.
+    \item Parallel vLLM start-ups corrupting a shared cache; replicas of overlapping runs registering in the same folder.
+    \item Burst holding replica jobs after failed node starts.
+    \item Control jobs and interactive sessions being cancelled by the system after about 30--40 minutes. Each of these lost runs before it was fixed (Section~\ref{sec:design}).
+\end{itemize}
 
-\paragraph{Unexpected outcomes.} (1) A had the best 2\,s share on the short ShareGPT trace, because the minutes before the surge are served quickly on one GPU. (2) On the one-hour Azure trace A did worse than on the 720\,s trace (1.6\% against 8.8\%): with cancellation on, about 512 requests stay in the system and nearly all of them time out. (3) The B threshold made no difference (E7). (4) The C2 horizon sweep was not monotonic (E6). (5) Keeping GPUs longer saved GPU time (E5). (6) On the one-hour ShareGPT trace C2 completed the most requests but met the 2\,s target less often than C1, because its oldest-first queue serves requests late under sustained overload (E3).
+\paragraph{Unexpected outcomes:}
+\begin{enumerate}\itemsep2pt
+\item \textbf{A had the best 2\,s share on the short ShareGPT trace (E2):} \emph{Why:} in every E2 run almost all requests served within 2\,s arrived in the first 120\,s, before the surge; these are 7.4\% of all requests, and one GPU serves them quickly. Once the surge starts, almost no request in any run is served within 2\,s, so the 2\,s share mostly measures the first two minutes. A served nearly all of those early requests (7.2\%), the other cancel-0 runs 5.0--5.7\%. All strategies still run on one GPU at that point, so we read this gap as run-to-run variation, not as an advantage of A.
+\item \textbf{A did worse on the one-hour Azure trace than on the 720\,s one (1.6\% against 8.8\%):} \emph{Why:} A completed almost the same number of requests in both runs (1,115 and 1,273), and in both more than 99\% of them arrived in the first 120\,s, before its single GPU fell behind. After that the queue keeps every request waiting past the 120\,s timeout. The one-hour trace has five times as many requests, so the same number of completions is a five times smaller share.
+\item \textbf{The B threshold made no difference (E7):} \emph{Why:} within the first 30\,s the queue held well over 100 waiting requests per replica, so B's scale-up rule fired on every check whether the threshold was 2, 5 or 10. The runs differ only in how many GPUs Slurm delivered in time (2 for $q = 5$, 4 for the others).
+\item \textbf{The C2 horizon sweep was not monotonic (E6):} \emph{Why:} with at most three GPUs and a large queue from the start, C2 asked for both extra GPUs in its first checks with every horizon, so the horizon never changed a decision; mean ready GPUs differ by only 0.02. The completion differences come from when Slurm started the replicas, which varies from run to run.
+\item \textbf{Keeping GPUs longer saved GPU time (E5):} \emph{Why:} with a 120\,s window, a third of all allocated GPU time (32--34\%) went into loading replicas that were removed soon after they became ready, often within one check. A 400--450\,s window kept those replicas serving, so far fewer replicas had to be started again, and the loading share fell to 12--17\%.
+\item \textbf{On the one-hour ShareGPT trace C2 completed the most requests but met the 2\,s target less often than C1 (E3):} \emph{Why:} under sustained overload C2 holds excess requests in its router queue for up to 110\,s and always serves the oldest first, so most of the requests it completes have already waited close to that limit (median TTFT 108\,s). Round robin sends each request to a replica at once: fewer requests complete, but those that do are served sooner (median TTFT 39\,s).
+\end{enumerate}
 
-\paragraph{Threats to validity.}
+\paragraph{Threats to validity:}
 \begin{itemize}\itemsep2pt
-\item \textbf{One run per configuration.} Two runs of B with the same threshold differed two-fold (E7). Differences of a few points between single runs are not conclusive; the large effects (A versus the others, C2 versus C1 in E1 and E2, E4's SLO results, E5's removal counts) are far larger than this variation.
-\item \textbf{Different settings across experiments.} The 720\,s runs used a 120\,s scale-down window and the one-hour runs 400\,s (except A on ShareGPT, where the window never acts); cancellation differs between the short and long runs; the code changed between the earliest and latest runs (every run records its Git commit). We compare only within an experiment, where settings match, and say where they do not.
-\item \textbf{Overload and the client.} Most experiments are overloaded at their peak. The client opens at most 512 connections, so demand above that waits in the client; this wait is part of the measured TTFT. Percentiles are over successful requests only.
-\item \textbf{Generality.} One model, one GPU type, compressed traces and an academic Slurm cluster with its own scheduling delays. A Kubernetes cluster with node autoscaling would have different cold starts.
+\item \textbf{One run per configuration:} Two runs of B with the same threshold differed two-fold (E7). Differences of a few points between single runs are not conclusive; the large effects (A versus the others, C2 versus C1 in E1 and E2, E4's SLO results, E5's removal counts) are far larger than this variation.
+\item \textbf{Different settings across experiments:} The 720\,s runs used a 120\,s scale-down window and the one-hour runs 400\,s (except A on ShareGPT, where the window never acts); cancellation differs between the short and long runs; the code changed between the earliest and latest runs (every run records its Git commit). We compare only within an experiment, where settings match, and say where they do not.
+\item \textbf{Overload and the client:} Most experiments are overloaded at their peak. The client opens at most 512 connections, so demand above that waits in the client; this wait is part of the measured TTFT. Percentiles are over successful requests only.
+\item \textbf{Generality:} One model, one GPU type, compressed traces and an academic Slurm cluster with its own scheduling delays. A Kubernetes cluster with node autoscaling would have different cold starts.
 \end{itemize}
 
 %=====================================================================
@@ -936,7 +978,7 @@ Container start and model load (running $\rightarrow$ healthy) & 135\,s & 151\,s
 
 Relay shows, with a working system on real GPUs, that LLM serving needs autoscaling and routing designed together. CPU-based scaling, the default in cloud autoscalers, never scaled a GPU service in our experiments. Our TAP-Scale controller, which scales on KV-cache use, queue pressure and their trend over the cold-start time, completed the most requests in every workload, and on the one-hour Azure conversation trace it served 88--89\% of all requests within 2\,s against 64\% for queue-based scaling. A central queue that hands the oldest request to the least-loaded replica made new GPUs useful at once and doubled completion when GPUs were scarce. Finally, a scale-down rule must respect the four-minute cold start: a 400--450\,s window removed most of the oscillation, served 5--8 points more requests and used less allocated GPU time.
 
-\paragraph{Future work.}
+\paragraph{Future work:}
 (1) Repeat every configuration at least three times and report confidence intervals.
 (2) Replace the cooldown with a stabilization window that counts from when a replica became ready, and let the controller submit several replicas at once.
 (3) Keep a warm spare GPU with the model loaded, to cut the 150\,s loading phase.
@@ -948,7 +990,7 @@ Relay shows, with a working system on real GPUs, that LLM serving needs autoscal
 \section{Code package and reproducibility}
 %=====================================================================
 
-Repository~\cite{relayrepo}: \url{https://github.com/tanaydave/Relay-Cloud-ML} (branch \tl{main}). \tl{README.md} gives the full setup and the command for every experiment; \tl{docs/FILES.md} explains every file; \tl{python3 analysis/report\_metrics.py} recomputes every number in this report from \tl{results/hpc/}. The live replay demo (Section~\ref{sec:demo}) is at \url{https://relay-live-demo.vercel.app/analysis/live_demo.html}. The commands below run on the Burst login shell.
+Repository~\cite{relayrepo}: \url{https://github.com/tanaydave/Relay-Cloud-ML} (branch \tl{main}). \tl{README.md} gives the full setup and the command for every experiment; \tl{docs/FILES.md} explains every file; \tl{python3 analysis/report\_metrics.py} recomputes every number in this report from \tl{results/hpc/}. The live replay demo (Section~\ref{sec:demo}) is at \url{https://relay-live-demo.vercel.app/analysis/live_demo.html}, and its source is at \url{https://github.com/manavparikh2203/relay-live-demo}. The commands below run on the Burst login shell.
 
 \begin{lstlisting}[language=bash]
 git clone https://github.com/tanaydave/Relay-Cloud-ML.git && cd Relay-Cloud-ML
@@ -1008,6 +1050,14 @@ E8 & \tl{azure\_code/*}, \tl{azure\_code\_max7/*} & 78342--78349 \\
 \bibitem{distserve} Y.~Zhong, S.~Liu, J.~Chen, J.~Hu, Y.~Zhu, X.~Liu, X.~Jin, H.~Zhang. DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving. \emph{OSDI}, 2024. \url{https://arxiv.org/abs/2401.09670}
 \bibitem{splitwise} P.~Patel, E.~Choukse, C.~Zhang, A.~Shah, \'I.~Goiri, S.~Maleki, R.~Bianchini. Splitwise: Efficient Generative LLM Inference Using Phase Splitting. \emph{ISCA}, 2024. \url{https://arxiv.org/abs/2311.18677}
 \bibitem{llumnix} B.~Sun, Z.~Huang, H.~Zhao, W.~Xiao, X.~Zhang, Y.~Li, W.~Lin. Llumnix: Dynamic Scheduling for Large Language Model Serving. \emph{OSDI}, 2024. \url{https://arxiv.org/abs/2406.03243}
+\bibitem{sarathi} A.~Agrawal, N.~Kedia, A.~Panwar, J.~Mohan, N.~Kwatra, B.~S.~Gulavani, A.~Tumanov, R.~Ramjee. Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve. \emph{OSDI}, 2024. \url{https://arxiv.org/abs/2403.02310}
+\bibitem{knative} Knative Documentation. About autoscaling (Knative Pod Autoscaler). \url{https://knative.dev/docs/serving/autoscaling/}
+\bibitem{autopilot} K.~Rzadca, P.~Findeisen, J.~Swiderski, P.~Zych, P.~Broniek, J.~Kusmierek, P.~Nowak, B.~Strack, P.~Witusowski, S.~Hand, J.~Wilkes. Autopilot: Workload Autoscaling at Google. \emph{EuroSys}, 2020.
+\bibitem{serverlesswild} M.~Shahrad, R.~Fonseca, \'I.~Goiri, G.~Chaudhry, P.~Batum, J.~Cooke, E.~Laureano, C.~Tresness, M.~Russinovich, R.~Bianchini. Serverless in the Wild: Characterizing and Optimizing the Serverless Workload at a Large Cloud Provider. \emph{USENIX ATC}, 2020.
+\bibitem{mark} C.~Zhang, M.~Yu, W.~Wang, F.~Yan. MArk: Exploiting Cloud Services for Cost-Effective, SLO-Aware Machine Learning Inference Serving. \emph{USENIX ATC}, 2019.
+\bibitem{alpaserve} Z.~Li, L.~Zheng, Y.~Zhong, V.~Liu, Y.~Sheng, X.~Jin, Y.~Huang, Z.~Chen, H.~Zhang, J.~E.~Gonzalez, I.~Stoica. AlpaServe: Statistical Multiplexing with Model Parallelism for Deep Learning Serving. \emph{OSDI}, 2023. \url{https://arxiv.org/abs/2302.11665}
+\bibitem{harchol} M.~Harchol-Balter. \emph{Performance Modeling and Design of Computer Systems: Queueing Theory in Action}. Cambridge University Press, 2013.
+\bibitem{mitzenmacher} M.~Mitzenmacher. The Power of Two Choices in Randomized Load Balancing. \emph{IEEE Transactions on Parallel and Distributed Systems}, 12(10):1094--1104, 2001.
 \bibitem{azuretrace} Microsoft. Azure LLM Inference Trace 2024, Azure Public Dataset (CC-BY). \url{https://github.com/Azure/AzurePublicDataset}
 \bibitem{sharegpt} ShareGPT\_Vicuna\_unfiltered (ShareGPT V3, cleaned split). Hugging Face dataset \tl{anon8231489123/ShareGPT\_Vicuna\_unfiltered}.
 \bibitem{qwen} Qwen Team. Qwen2.5 Technical Report. arXiv:2412.15115, 2024.
@@ -1015,4 +1065,6 @@ E8 & \tl{azure\_code/*}, \tl{azure\_code\_max7/*} & 78342--78349 \\
 \bibitem{relayrepo} Relay team. Relay-Cloud-ML repository. \url{https://github.com/tanaydave/Relay-Cloud-ML}
 \end{thebibliography}
 
+\noindent\textbf{AI usage:} Used Claude for code comprehension, syntax help and brainstorming experimental
+setup, also in report structuring and formatting.
 \end{document}

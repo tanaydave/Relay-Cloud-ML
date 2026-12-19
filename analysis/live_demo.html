@@ -152,11 +152,15 @@
     </div>
     <div class="controls">
       <select id="studySelect">
-        <option value="az_1h">1-Hour Azure Conv (A vs B vs C1 vs C2)</option>
-        <option value="sg_1h">1-Hour ShareGPT (A vs B vs C1 vs C2)</option>
-        <option value="az_720">720s Azure Conv (A vs B vs C1 vs C2)</option>
-        <option value="sg_720">720s ShareGPT (A vs B vs C1 vs C2)</option>
-        <option value="code_720">720s Azure Code (A vs B vs C1)</option>
+        <option value="az_1h">E4 · 1-Hour Azure Conv (A vs B vs C1 vs C2)</option>
+        <option value="sg_1h">E3 · 1-Hour ShareGPT (A vs B vs C1 vs C2)</option>
+        <option value="az_720">E1 · 720s Azure Conv (A vs B vs C1 vs C2)</option>
+        <option value="sg_720">E2 · 720s ShareGPT (A vs B vs C1 vs C2)</option>
+        <option value="sg_sdw">E5 · Scale-Down Window (120s vs 400s vs 450s)</option>
+        <option value="c2_tcold">E6 · C2 Horizon Sweep (60s vs 180s vs 220s vs 300s)</option>
+        <option value="b_sweep">E7 · Strategy B Threshold Sweep (t=2 vs t=5 vs t=10)</option>
+        <option value="az_code_3">E8a · 720s Azure Code Max 3 (A vs B vs C1-60 vs C1-300)</option>
+        <option value="az_code_7">E8b · 720s Azure Code Max 7 (A vs B vs C1-60 vs C1-300)</option>
       </select>
       <button id="playBtn" class="primary">Play</button>
       <button id="resetBtn">Reset</button>
@@ -254,12 +258,12 @@
         ]
       },
       sg_1h: {
-        meta: "3600s · 121,844 reqs · MAX_REPLICAS=10 · COLD_START=300s · SCALE_DOWN=120s",
+        meta: "3600s · 121,844 reqs · MAX_REPLICAS=10 · COLD_START=300s · SCALE_DOWN=400s",
         series: [
           { key: "a",  name: "A · CPU HPA",       color: "#dc2626", path: "../results/hpc/hour/a_sharegpt_1h_r1" },
-          { key: "b",  name: "B · Queue / KEDA",  color: "#d97706", path: "../results/hpc/hour/b_sharegpt_1h_r1" },
-          { key: "c1", name: "C1 · TAP + RR",     color: "#2563eb", path: "../results/hpc/hour/c_sharegpt_1h_r1_c1" },
-          { key: "c2", name: "C2 · TAP + Central Q", color: "#059669", path: "../results/hpc/hour/c_sharegpt_1h_r1_c2" }
+          { key: "b",  name: "B · Queue / KEDA",  color: "#d97706", path: "../results/hpc/hour_sdw400/b_sharegpt_1h_r1" },
+          { key: "c1", name: "C1 · TAP + RR",     color: "#2563eb", path: "../results/hpc/hour_sdw400/c_sharegpt_1h_r1_c1" },
+          { key: "c2", name: "C2 · TAP + Central Q", color: "#059669", path: "../results/hpc/hour_sdw400/c_sharegpt_1h_r1_c2" }
         ]
       },
       az_720: {
@@ -280,12 +284,48 @@
           { key: "c2", name: "C2 · TAP + Central Q", color: "#059669", path: "../results/hpc/c2/c_sharegpt_r2_c2" }
         ]
       },
-      code_720: {
-        meta: "720s · 14,395 reqs · Azure Code",
+      sg_sdw: {
+        meta: "3600s · 121,844 reqs · MAX_REPLICAS=10 · COLD_START=300s · Scale-Down Window Sweep",
         series: [
-          { key: "a",  name: "A · CPU HPA",       color: "#dc2626", path: "../results/hpc/azure_code/a_azure_code_r1" },
-          { key: "b",  name: "B · Queue / KEDA",  color: "#d97706", path: "../results/hpc/azure_code/b_azure_code_r1" },
-          { key: "c1", name: "C1 · TAP (h=300s)", color: "#2563eb", path: "../results/hpc/azure_code/c_azure_code_r1_h300" }
+          { key: "c1_120", name: "C1 · SDW 120s", color: "#dc2626", path: "../results/hpc/hour/c_sharegpt_1h_r1_c1" },
+          { key: "c2_120", name: "C2 · SDW 120s", color: "#d97706", path: "../results/hpc/hour/c_sharegpt_1h_r1_c2" },
+          { key: "c2_400", name: "C2 · SDW 400s", color: "#2563eb", path: "../results/hpc/hour_sdw400/c_sharegpt_1h_r1_c2" },
+          { key: "c2_450", name: "C2 · SDW 450s", color: "#059669", path: "../results/hpc/hour_sdw450/c_sharegpt_1h_r1_c2" }
+        ]
+      },
+      c2_tcold: {
+        meta: "720s · 14,442 reqs · MAX_REPLICAS=3 · C2 Prediction Horizon Sweep (COLD_START_S)",
+        series: [
+          { key: "h60",  name: "C2 · 60s",  color: "#dc2626", path: "../results/hpc/c2/c_azure_conv_r1_c2" },
+          { key: "h180", name: "C2 · 180s", color: "#d97706", path: "../results/hpc/tcold/tcold_180/c_azure_conv_r1_c2" },
+          { key: "h220", name: "C2 · 220s", color: "#2563eb", path: "../results/hpc/tcold/tcold_220/c_azure_conv_r1_c2" },
+          { key: "h300", name: "C2 · 300s", color: "#059669", path: "../results/hpc/tcold/tcold_300/c_azure_conv_r1_c2" }
+        ]
+      },
+      b_sweep: {
+        meta: "720s · 14,442 reqs · MAX_REPLICAS=5 · Strategy B Queue Threshold Sweep",
+        series: [
+          { key: "t2",  name: "B · Threshold 2",  color: "#dc2626", path: "../results/hpc/sweep/b_azure_conv_r1_t2" },
+          { key: "t5",  name: "B · Threshold 5",  color: "#2563eb", path: "../results/hpc/sweep/b_azure_conv_r1_t5" },
+          { key: "t10", name: "B · Threshold 10", color: "#059669", path: "../results/hpc/sweep/b_azure_conv_r1_t10" }
+        ]
+      },
+      az_code_3: {
+        meta: "720s · Azure Code · MAX_REPLICAS=3 · A vs B vs C1 (60s) vs C1 (300s)",
+        series: [
+          { key: "a",    name: "A · CPU HPA",    color: "#dc2626", path: "../results/hpc/azure_code/a_azure_code_r1" },
+          { key: "b",    name: "B · Queue/KEDA", color: "#d97706", path: "../results/hpc/azure_code/b_azure_code_r1" },
+          { key: "c60",  name: "C1 · 60s",       color: "#2563eb", path: "../results/hpc/azure_code/c_azure_code_r1_h60" },
+          { key: "c300", name: "C1 · 300s",      color: "#059669", path: "../results/hpc/azure_code/c_azure_code_r1_h300" }
+        ]
+      },
+      az_code_7: {
+        meta: "720s · Azure Code · MAX_REPLICAS=7 · A vs B vs C1 (60s) vs C1 (300s)",
+        series: [
+          { key: "a",    name: "A · CPU HPA",    color: "#dc2626", path: "../results/hpc/azure_code_max7/a_azure_code_r1" },
+          { key: "b",    name: "B · Queue/KEDA", color: "#d97706", path: "../results/hpc/azure_code_max7/b_azure_code_r1" },
+          { key: "c60",  name: "C1 · 60s",       color: "#2563eb", path: "../results/hpc/azure_code_max7/c_azure_code_r1_h60" },
+          { key: "c300", name: "C1 · 300s",      color: "#059669", path: "../results/hpc/azure_code_max7/c_azure_code_r1_h300" }
         ]
       }
     };
@@ -368,6 +408,8 @@
           pt.sent = sentCount;
           pt.ok = okCount;
           pt.rps = req.filter(q => q.t >= pt.t - 5 && q.t <= pt.t).length / 5;
+          const winOk = req.filter(q => q.ok === 1 && q.t >= pt.t - 30 && q.t <= pt.t).map(q => q.ttft_s).sort((a, b) => a - b);
+          pt.p95_ttft = winOk.length ? winOk[Math.min(winOk.length - 1, Math.floor(0.95 * winOk.length))] : 0;
 
           if (i > 0) {
             const prev = ts[i - 1];

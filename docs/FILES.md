@@ -43,7 +43,7 @@ Every file in the repo, 2 to 3 lines each, so anyone on the team can explain any
 - `analysis/make_charts.py --platform hpc`: PNG charts in `analysis/figures/` and summary tables (`analysis/summary_table_hpc.csv`). The report's own charts are drawn inside `report/main.tex`.
 - `analysis/relay_analysis.ipynb`: notebook view of the same tables and charts.
 - `analysis/make_synthetic.py`: writes FAKE runs to `results/synthetic/` (git-ignored) to test the analysis code. Never report these numbers.
-- `analysis/live_demo.html`: browser replay (Three.js) of recorded runs: GPUs becoming ready, queues and completions for A, B and C side by side. Hosted at https://relay-live-demo.vercel.app/analysis/live_demo.html.
+- `analysis/live_demo.html`: browser replay of the recorded runs of every experiment (E1 to E8): GPUs becoming ready, queues and completions, side by side, at 1 to 60 times real speed. Deployed from https://github.com/manavparikh2203/relay-live-demo. Hosted at https://relay-live-demo.vercel.app/analysis/live_demo.html.
 
 ## results/hpc/
 - One folder per run: `<study>/<strategy>_<pattern>_r<repeat>[_variant]/` with `meta.json`, `requests.csv`, `timeseries.csv` and `events.json` (README, Section 8). 36 runs with all four files, plus two early Locust runs in `main/`.
