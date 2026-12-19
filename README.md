@@ -8,7 +8,8 @@ Team: Manav Hemal Parikh, Tanay Dave, Ojashvi Saxena.
 
 | | |
 |---|---|
-| Final report | [`report/main.tex`](report/main.tex) (one self-contained LaTeX file; compiles in Overleaf, no image files) |
+| Final report | [`report/Relay_Report.pdf`](report/Relay_Report.pdf); source [`report/main.tex`](report/main.tex) (one self-contained LaTeX file; compiles in Overleaf, no image files) |
+| Presentation slides | [`presentation/Relay_Presentation.pdf`](presentation/Relay_Presentation.pdf) |
 | Live demo | <https://relay-live-demo.vercel.app/analysis/live_demo.html> (browser replay of the recorded runs of E1 to E8; source: [`analysis/live_demo.html`](analysis/live_demo.html), deployed from [manavparikh2203/relay-live-demo](https://github.com/manavparikh2203/relay-live-demo)) |
 | Raw results | [`results/hpc/`](results/hpc/): 36 runs, one folder each |
 | Every file explained | [`docs/FILES.md`](docs/FILES.md) |
@@ -94,7 +95,8 @@ One run is one `sbatch hpc/control.sbatch <study> <strategy> <pattern> <repeat>`
 | `datasets/` | `prepare_azure.py`, `prepare_sharegpt.py`, the prepared replay files (`azure/`, `sharegpt/`) and the raw downloads split into parts (`raw_parts/`, joined by `join_raw.sh`) |
 | `analysis/` | `report_metrics.py` (every number in the report), `relay_data.py`, `coldstart.py`, `make_charts.py`, notebook, `live_demo.html` |
 | `results/hpc/` | One folder per run (Section 8) |
-| `report/main.tex` | Final report |
+| `report/main.tex`, `report/Relay_Report.pdf` | Final report (LaTeX source and PDF) |
+| `presentation/Relay_Presentation.pdf` | Presentation slides |
 | `config/relay.env.example` | Every setting. Copy it to `config/relay.env`, which is never committed |
 | `k8s/`, `scripts/gcp/`, `monitoring/`, `docs/RUN_ON_GCP.md` | GKE design (HPA, KEDA, Prometheus); not used for results (Section 13) |
 | `research_direction/` | Early offline simulator of TAP-Scale, written before the live controller in `hpc/autoscaler.py`; not used for results |

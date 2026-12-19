@@ -51,7 +51,11 @@ Every file in the repo, 2 to 3 lines each, so anyone on the team can explain any
 - `results/hpc/coldstart.csv`: one row per scale-up, written by `analysis/coldstart.py`.
 
 ## report/
+- `report/Relay_Report.pdf`: the final report as a PDF, compiled from `main.tex` in Overleaf.
 - `report/main.tex`: the final report as one self-contained LaTeX file (compiles in Overleaf, no image files). Covers the platform choice, the HPA/KEDA-to-Slurm mapping, design, datasets, experiment map, metric definitions with denominators, all eight experiments and the code package appendix. Every number comes from `analysis/report_metrics.py`.
+
+## presentation/
+- `presentation/Relay_Presentation.pdf`: the final presentation slides (25 slides).
 
 ## scripts/ and docs/
 - `scripts/check_local.sh`: every check that needs no cloud account or GPU: script syntax, Python compile, manifest rendering, secrets not tracked, mock-server load test and synthetic analysis.
